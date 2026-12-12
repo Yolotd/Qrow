@@ -11,6 +11,7 @@
 !/docs/
 !/design/
 !/tools/
+!/website/
 !/.github/
 **/node_modules/
 **/bin/

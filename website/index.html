@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="在 Windows 11 任务栏并排查看 Codex、Antigravity 等平台的 AI 额度与重置时间。">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="../src/assets/app.png">
+<link rel="stylesheet" href="site.css">
+<title>Qrow — Windows 11 任务栏 AI 额度工具</title>
+</head>
+<body id="top">
+<svg aria-hidden="true" width="0" height="0" class="defs" xmlns="http://www.w3.org/2000/svg">
+<symbol id="windows" viewBox="0 0 20 20"><path fill="currentColor" stroke="none" d="M1 1h8.4v8.4H1zM10.6 1H19v8.4h-8.4zM1 10.6h8.4V19H1zM10.6 10.6H19V19h-8.4z"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M20.5 14a9 9 0 0 1-10.7-11A9 9 0 1 0 20.5 14Z"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M1 12h2m18 0h2M12 1v2m0 18v2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></symbol>
+</svg>
+<main>
+<section class="sky">
+<header class="wrap">
+<a class="brand" href="#top"><img alt="" src="../src/assets/app.png">Qrow</a>
+<nav><a href="#support">支持平台</a><a href="#faq">常见问题</a><a href="#download" class="toplink">下载 <span>↓</span></a></nav>
+</header>
+<div class="wrap hero">
+<div class="copy">
+<h1>AI 额度，<br>就在任务栏。</h1>
+<p>并排查看剩余额度，点开看用量。<br>下次什么时候重置，也一目了然。</p>
+<a class="cta" download href="../dist/Qrow-Setup.exe"><svg><use href="#windows"/></svg>下载 Qrow</a>
+<small>Windows 11 x64 测试版</small>
+</div>
+<div class="showcase">
+<section class="glass" aria-label="Qrow 交互演示">
+<div class="paneltop">
+<button id="back" aria-label="返回总览" hidden><svg><use href="#chev"/></svg></button>
+<img src="../src/assets/app.png" class="mark" alt="">
+<strong id="name">Qrow</strong>
+<div class="switch" aria-label="显示方式"><button aria-pressed="true">剩余</button><button aria-pressed="false">已用</button></div>
+<button id="theme" aria-label="深色模式" aria-pressed="false"><svg><use href="#moon"/></svg></button>
+</div>
+<div id="screen"></div>
+<div class="panelend"><span>演示数据</span><button id="overview">全部平台 <svg><use href="#chev"/></svg></button></div>
+</section>
+</div>
+</div>
+<div class="taskbar">
+<div class="weather" aria-hidden="true"><svg viewBox="0 0 40 35"><circle r="10" cx="24" cy="12" fill="#ffb728"/><path fill="#63b9ff" d="M9 31a7 7 0 0 1-1-14 10 10 0 0 1 19 1 6.5 6.5 0 0 1 0 13Z"/></svg><span>19°C<br>多云</span></div>
+<div id="chips" role="group" aria-label="点击任务栏图标试用"></div>
+<div class="start" aria-hidden="true"><svg><use href="#windows"/></svg><span>⌕　搜索</span></div>
+<div class="system" aria-hidden="true"><svg viewBox="0 0 70 22"><path d="m1 12 5-5 5 5m10-4q8-7 16 0m-13 3q5-4 10 0m-7 3q2-2 4 0M29 17h.1M47 6h17v10H47zM67 10v2"/><path fill="currentColor" d="M50 9h10v4H50z"/></svg><time>14:32</time></div>
+</div>
+</section>
+<section class="wrap section" id="support"><div><h2>哪些平台能查？</h2><p>实际显示取决于本机登录状态、<br>客户端版本和套餐权限。</p></div>
+<div class="list">
+<article><h3>通过官方客户端查询</h3><div class="logos" data-logos="0,1,2,4,5"></div><p>Codex 读取当前登录账号，Antigravity 需要已登录的官方 CLI。Claude Code 的用量接口仍在试验中。Copilot 需要 GitHub CLI，Grok Build 需要支持用量查询的版本。</p></article>
+<article><h3>本机授权后查询</h3><div class="logos" data-logos="3,6,7,8"></div><p>DeepSeek 显示 API 余额。其他平台按订阅地区查询套餐，部分接口仅通过模拟数据测试。</p></article>
+<article><h3>仅检测安装</h3><div class="logos" data-logos="9,10"></div><p>Cursor 和独立 Gemini CLI 暂不提供直接额度读数。</p></article>
+</div></section>
+<section class="wrap section" id="faq"><h2>常见问题</h2>
+<div class="list">
+<details><summary>我需要手动填写额度吗？</summary><p>不用。安装后，点开「我的 AI」查看识别结果。如果缺少官方客户端，可以从那里打开安装指引。部分平台需要单独授权。</p></details>
+<details><summary>显示的是哪个周期？</summary><p>总览优先展示 5 小时额度。如果平台只返回周额度，就显示每周。点开平台可以查看它提供的其他周期。</p></details>
+<details><summary>多久更新一次？</summary><p>默认每 5 分钟自动查询。点击任务栏图标只打开详情，手动刷新可提前查询。等待新结果时保留上次读数，临时失败会标出读数时间。服务商统计与网络响应可能有延迟。</p></details>
+<details><summary>我的数据会传到哪里？</summary><p>Qrow 没有开发者后台。设置和查询授权保存在当前 Windows 用户的电脑上，刷新时会通过官方客户端或直接向对应服务商查询。网站演示不读取你的账号。</p></details>
+<details><summary>为什么任务栏上没看到图标？</summary><p>确认至少有一个平台已返回有效额度。任务栏空间不足、自动隐藏或全屏时，可以从右下角的 Qrow 托盘图标打开面板。</p></details>
+</div></section>
+<section id="download" class="wrap section"><h2>下载 Qrow</h2><div><a class="cta" href="../dist/Qrow-Setup.exe" download><svg><use href="#windows"/></svg>下载 Windows 安装包</a><p>Windows 11 x64 测试版，需要 WebView2 运行时。<br>安装包尚未签名，仅安装 Qrow。</p></div></section>
+</main>
+<footer class="wrap"><a class="brand" href="#top"><img alt="" src="../src/assets/app.png">Qrow</a><a href="../src/assets/LICENSE-Lobe.txt">第三方图标许可</a><a href="#top">回到顶部 ↑</a></footer>
+<script src="site.js"></script>
+</body></html>

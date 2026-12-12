@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 910" preserveAspectRatio="none">
+<defs>
+<linearGradient id="sky" x2="1" y2=".45"><stop stop-color="#fafcff"/><stop offset=".49" stop-color="#e6f3ff"/><stop offset="1" stop-color="#86befc"/></linearGradient>
+<linearGradient id="far" x2=".7" y2=".68"><stop stop-color="#fff" stop-opacity=".75"/><stop offset=".64" stop-color="#fff" stop-opacity=".24"/><stop offset="1" stop-color="#5688fb"/></linearGradient>
+<linearGradient id="fold" x2=".2" y2="1"><stop stop-color="#bce6ff"/><stop offset=".24" stop-color="#e6f7ff"/><stop offset=".48" stop-color="#8dceff"/><stop offset=".73" stop-color="#437fe9"/><stop offset="1" stop-color="#204cd2"/></linearGradient>
+<linearGradient id="near" x2=".24" y2="1"><stop stop-color="#b2efff"/><stop offset=".24" stop-color="#7ccdfa"/><stop offset=".55" stop-color="#3181f6"/><stop offset=".87" stop-color="#174fcf"/><stop offset="1" stop-color="#1840ac"/></linearGradient>
+<linearGradient id="veil" x2="1" y2=".34"><stop stop-color="#f5fbff" stop-opacity=".99"/><stop offset=".42" stop-color="#f5fbff" stop-opacity=".91"/><stop offset="1" stop-color="#f5fbff" stop-opacity="0"/></linearGradient>
+<linearGradient id="silk" x2=".5" y2=".67"><stop stop-color="#c3eaff" stop-opacity="0"/><stop offset=".35" stop-color="#c1f4ff"/><stop offset=".86" stop-color="#2977ef"/><stop offset="1" stop-color="#3050d3"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0h1500v910H0z"/>
+<path fill="url(#far)" d="M0 0h540c395 181 505 641 960 521v389H0Z"/>
+<path fill="url(#far)" d="M1500 77C1179 197 1374 632 2 847v63h1498Z"/>
+<path fill="url(#fold)" d="M1500 228C1199 274 1310 657 0 792v118h1500Z"/>
+<path fill="url(#near)" d="M1500 319C1113 427 1408 681 0 843v67h1500Z"/>
+<path fill="url(#veil)" d="M0 0h1500v910H0z"/>
+<path fill="url(#silk)" d="M0 693C561 970 1086 891 1500 493v417H0Z"/>
+<path fill="url(#near)" d="M0 840C471 957 1111 801 1500 575v335H0Z"/>
+<path fill="url(#fold)" opacity=".63" d="M0 661C507 1017 1260 758 1500 772v138H0Z"/>
+</svg>
