@@ -164,7 +164,7 @@ internal sealed class Popup:Form {
         Icon=tray.Icon;tray.Text="AI 额度";tray.Visible=!Host.Check;
         timer.Tick+=(s,e)=>{
             if(Readers.Now>=next&&!busy)RefreshData();
-            if(Host.Check&&uptime.Elapsed.TotalSeconds>70){Fail("timeout");return;}
+            if(Host.Check&&uptime.Elapsed.TotalSeconds>135){Fail("timeout");return;}
             LayoutStrip();
         };
     }
@@ -385,7 +385,7 @@ internal sealed class Popup:Form {
             Host.Log("warm frames + median/p95/max ms="+await core.ExecuteScriptAsync("(()=>{const a=deltas.slice().sort((x,y)=>x-y);return [a.length,a[Math.floor(a.length*.5)],a[Math.floor(a.length*.95)],a.at(-1)]})()"));
             var last=at;
             next=Readers.Now;
-            for(int wait=0;wait<190&&at==last;wait++)await Task.Delay(200);
+            for(int wait=0;wait<295&&at==last;wait++)await Task.Delay(200);
             if(at<=last||busy)throw new Exception("Scheduled refresh failed");
             Host.Log("timer refresh PASS; native PASS; connected ids="+String.Join(",",items.Where(p=>p.rows.Count>0).Select(p=>p.id)));
         }catch(Exception e){Host.Log("FAIL "+e.Message);Environment.ExitCode=5;}

@@ -258,7 +258,8 @@ internal static partial class Readers {
             using(var child=Process.Start(psi)){
                 try{
                     var pending=Run(child,p.id==0,p);
-                    if(await Task.WhenAny(pending,Task.Delay(25000))!=pending){p.note="查询超时，请稍后重试";return;}
+                    // Google usage can take over 25 seconds even on a successful direct CLI call.
+                    if(await Task.WhenAny(pending,Task.Delay(p.id==1?45000:25000))!=pending){p.note="查询超时，请稍后重试";return;}
                     string output=await pending;
                     if(output!=null&&output.Length<1048576)parse(p,output);
                 }finally{

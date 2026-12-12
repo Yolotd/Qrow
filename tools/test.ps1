@@ -36,7 +36,7 @@ if(!$guard.WaitForExit(10000) -or $guard.ExitCode -ne 2){throw 'Release diagnost
 Copy-Item -LiteralPath dist/AIQuota-Setup.exe -Destination $testDir -Force
 function Invoke-QuotaSelfTest([string]$FileName){
     $p=Start-Process -FilePath (Join-Path $testDir $FileName) -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
-    if(!$p.WaitForExit(95000)){throw "$FileName timed out"}
+    if(!$p.WaitForExit(150000)){throw "$FileName timed out"}
     if($p.ExitCode -ne 0){throw "$FileName failed with code $($p.ExitCode)"}
 }
 Invoke-QuotaSelfTest 'AIQuota-Setup.exe'
