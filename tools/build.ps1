@@ -25,7 +25,7 @@ Copy-Item 'src\ui\THIRD-PARTY-NOTICES.txt' $dest -Force
 if(Test-Path 'build\webview\LICENSE.txt'){Copy-Item 'build\webview\LICENSE.txt' "$dest\WebView2-LICENSE.txt" -Force}
 $assets=@('/resource:build\panel.html,panel.html')
 foreach($pic in Get-ChildItem src/assets -Filter *.png){$assets+="/resource:$($pic.FullName),$($pic.Name)"}
-$base=@('src/Detection.cs','src/Providers.cs','src/Plans.cs')
+$base=@('src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs')
 dotnet $csc @common /target:exe "/out:build\Probe.exe" @base tests/Probe.cs
 if($LASTEXITCODE){throw 'Probe build failed'}
 if(!(Test-Path src/Host.cs)){return}

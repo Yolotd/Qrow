@@ -7,7 +7,6 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 using System.Globalization;
 using System.Threading.Tasks;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Collections.Concurrent;
 
@@ -41,15 +40,8 @@ internal sealed class Provider {
     }
 }
 internal static partial class Readers {
-    public const string AgyHash="63EEFC00E67F8CCDE8A0D24ABCB1AF4A6EBB275F81391FFD2D6393F67048E5368B4BCFA3FCF8EEB73AB219A8CA4AC03FC56EAE12AC1154F2507805CC9A0BD4AB";
-    static string checkedFile;
-    static DateTime checkedTime;
     static void CheckGoogle(string path){
-        var time=File.GetLastWriteTimeUtc(path);
-        if(path==checkedFile&&time==checkedTime)return;
-        using(var f=File.OpenRead(path))using(var hash=SHA512.Create())
-            if(BitConverter.ToString(hash.ComputeHash(f)).Replace("-","")!=AgyHash)throw new InvalidDataException();
-        checkedFile=path;checkedTime=time;
+        if(!Publisher.Google(path))throw new InvalidDataException();
     }
     public static long Now=>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     public static string Json(object o)=>new JavaScriptSerializer().Serialize(o);
@@ -271,7 +263,7 @@ internal static partial class Readers {
         catch(Exception){p.note="读取失败，请检查客户端版本及登录状态";}
     }
     static async Task ReadGoogle(Provider p,Detection d){
-        await Read(p,d.Agy,"usage --json",Google,d.Bundled);
+        await Read(p,d.Agy,"usage --json",Google,true);
         if(p.rows.Count!=0||d.FallbackAgy==null||!(p.note=="当前客户端未提供此查询方式"||p.note.StartsWith("读取失败")||p.note=="未返回可显示的额度窗口"))return;
         p.note="";p.via="官方 CLI · 备用组件";
         await Read(p,d.FallbackAgy,"usage --json",Google,true);

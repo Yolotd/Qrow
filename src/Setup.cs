@@ -14,7 +14,7 @@ using System.Linq;
 
 namespace Quota {
 internal sealed class Setup:Form {
-    const string SourceUrl="https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.29-4984632496750592/windows-x64/cli_windows_x64.exe";
+    const string ManifestUrl="https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json";
     readonly string folder=Path.Combine(Detection.Local,"Programs","AIQuotaWin");
     readonly string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"AI 额度.lnk");
     readonly CheckBox google=new CheckBox{Text="添加 Google 官方额度组件 agy（约 284 MB）",AutoSize=true,Left=24,Top=119};
@@ -59,17 +59,28 @@ internal sealed class Setup:Form {
         item.TargetPath=path;item.WorkingDirectory=target;item.Description="AI 额度";item.Save();
         Marshal.FinalReleaseComObject(item);Marshal.FinalReleaseComObject(shell);
     }
-    static bool Verified(string file){
-        using(var f=File.OpenRead(file))using(var sha=SHA512.Create())return BitConverter.ToString(sha.ComputeHash(f)).Replace("-","")==Readers.AgyHash;
+    static void DownloadComponent(string part,string cached){
+        using(var client=new WebClient()){
+            var manifest=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(client.DownloadString(ManifestUrl));
+            string url=manifest["url"] as string,hash=manifest["sha512"] as string;
+            if(!System.Text.RegularExpressions.Regex.IsMatch(url??"", @"\Ahttps://storage\.googleapis\.com/antigravity-public/antigravity-cli/[0-9.-]+/windows-x64/cli_windows_x64\.exe\z")||
+                !System.Text.RegularExpressions.Regex.IsMatch(hash??"", @"\A[a-fA-F0-9]{128}\z"))throw new InvalidDataException();
+            if(cached!=null&&Matches(cached,hash))File.Copy(cached,part);
+            else client.DownloadFile(url,part);
+            if(!Matches(part,hash))throw new InvalidDataException();
+        }
     }
-    static void Component(string target,string offline){
+    static bool Matches(string file,string hash){
+        using(var f=File.OpenRead(file))using(var sha=SHA512.Create())return string.Equals(BitConverter.ToString(sha.ComputeHash(f)).Replace("-",""),hash,StringComparison.OrdinalIgnoreCase);
+    }
+    static void Component(string target,string offline,bool isolatedTest=false){
         var dir=Path.Combine(target,"providers");ValidateFolder(dir);Directory.CreateDirectory(dir);
         string path=Path.Combine(dir,"agy.exe"),part=Path.Combine(dir,Guid.NewGuid().ToString("N")+".tmp");
         if(File.Exists(path))throw new IOException();
         try{
-            if(offline!=null)File.Copy(offline,part);
-            else using(var client=new WebClient())client.DownloadFile(SourceUrl,part);
-            if(!Verified(part))throw new InvalidDataException();
+            if(isolatedTest)File.Copy(offline,part);
+            else DownloadComponent(part,offline);
+            if(!Publisher.Google(part))throw new InvalidDataException();
             File.Move(part,path);
         }finally{if(File.Exists(part))File.Delete(part);}
     }
@@ -85,7 +96,7 @@ internal sealed class Setup:Form {
             foreach(var entry in zip.Entries)if(entry.FullName==entry.Name)File.Delete(Path.Combine(target,entry.Name));
         var extra=Path.Combine(target,"providers");ValidateFolder(extra);
         var path=Path.Combine(extra,"agy.exe");
-        if(File.Exists(path)&&Verified(path))File.Delete(path);
+        if(File.Exists(path)&&Publisher.Google(path))File.Delete(path);
         foreach(var d in new[]{extra,target})if(Directory.Exists(d)&&!Directory.EnumerateFileSystemEntries(d).Any())Directory.Delete(d);
     }
     async Task Run(bool deleting){
@@ -121,7 +132,7 @@ internal sealed class Setup:Form {
                 if(!File.Exists(lnk)||!File.Exists(Path.Combine(temp,"AIQuota.exe")))return 2;
                 Install(temp,lnk);
                 string cmp=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"providers","agy.exe");
-                if(File.Exists(cmp))Component(temp,cmp);
+                if(File.Exists(cmp))Component(temp,cmp,true);
                 File.WriteAllText(Path.Combine(temp,"keep.txt"),"fixture");
                 Uninstall(temp,lnk);
                 if(File.Exists(lnk)||!File.Exists(Path.Combine(temp,"keep.txt"))||Directory.GetFiles(temp,"*",SearchOption.AllDirectories).Length!=1)return 3;
