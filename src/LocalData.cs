@@ -30,13 +30,16 @@ internal static class LocalData {
         var security=new DirectorySecurity();
         security.SetAccessRuleProtection(true,false);
         var user=User;
+        // Elevated Windows tokens can default new objects to the Administrators group.
+        // Set the owner at creation. Never take ownership of an existing directory.
+        security.SetOwner(user);
         foreach(var sid in new[]{user,new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null)})
             security.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,
                 InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
         Directory.CreateDirectory(folder,security);
         Validate(folder);
         var existing=Directory.GetAccessControl(folder);
-        if(!user.Equals(existing.GetOwner(typeof(SecurityIdentifier))))throw new UnauthorizedAccessException();
+        if(!user.Equals(existing.GetOwner(typeof(SecurityIdentifier))))throw new UnauthorizedAccessException("Private directory owner mismatch");
         if(!existing.AreAccessRulesProtected||existing.GetSecurityDescriptorSddlForm(AccessControlSections.Access)!=security.GetSecurityDescriptorSddlForm(AccessControlSections.Access))
             Directory.SetAccessControl(folder,security);
     }

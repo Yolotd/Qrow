@@ -15,6 +15,16 @@ try{
   await p.setViewportSize({width,height});await p.evaluate(()=>window.scrollTo(0,0));await p.mouse.move(3,3);await p.waitForTimeout(180)
   const check=async()=>assert.deepEqual(await p.evaluate(()=>[...document.querySelectorAll('html,.row,.meta,.taskbar,.paneltop,.tag')].filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>x.className||x.tagName)),[],String(width))
   await check()
+  const repo=p.locator('header nav .repo')
+  assert.equal(await repo.count(),1)
+  assert.ok(await repo.isVisible())
+  assert.equal(await repo.getAttribute('href'),'https://github.com/Yolotd/Qrow')
+  assert.equal(await repo.getAttribute('target'),'_blank')
+  assert.equal(await repo.getAttribute('rel'),'noopener noreferrer')
+  assert.ok(await p.evaluate(()=>{
+   const items=[...document.querySelectorAll('header a')].map(a=>a.getBoundingClientRect()).filter(r=>r.width)
+   return items.every((r,i)=>r.left>=0 && r.right<=innerWidth && (!i||r.left>=items[i-1].right+4))
+  }), 'Header overlap at '+width)
   await p.screenshot({path:path.join(dir,'website-'+width+'.png'),fullPage:width===390||width===1440})
   await p.click('.switch button:nth-child(2)')
   assert.equal(await p.locator('#chips span').first().textContent(),'24%')
@@ -33,6 +43,7 @@ try{
  for(const a of await p.locator('a').all()){
    const link=await a.getAttribute('href')
    if(link.startsWith('#'))assert.equal(await p.locator(link).count(),1)
+   else if(link==='https://github.com/Yolotd/Qrow')assert.equal(await a.getAttribute('class'),'repo')
    else assert.ok(fs.existsSync(path.join(__dirname,'public',link)))
  }
  await p.click('summary');assert.equal(await p.locator('details[open]').count(),1)

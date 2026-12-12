@@ -34,6 +34,7 @@ class PrivacyTests {
             var acl=Directory.GetAccessControl(folder);
             Assert(acl.AreAccessRulesProtected,"DACL inherited");
             var allowed=new[]{WindowsIdentity.GetCurrent().User,new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null)};
+            Assert(allowed[0].Equals(acl.GetOwner(typeof(SecurityIdentifier))),"unexpected private directory owner");
             var rules=acl.GetAccessRules(true,true,typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToArray();
             Assert(rules.Length==2&&allowed.All(sid=>rules.Any(a=>sid.Equals(a.IdentityReference)&&a.AccessControlType==AccessControlType.Allow)),"unexpected folder access");
             Assert(LocalData.Load(folder).Single()=="pin:1:"+marker,"round trip");

@@ -22,4 +22,9 @@ header.wrap{height:96px;justify-content:space-between;margin-block:0}.brand{gap:
 @media(max-width:365px){.primary>svg,.mark{display:none}.paneltop{font-size:15px}.switch button,.switch:before{width:41px}.used .switch:before{transform:translateX(41px)}.meta{font-size:10px}.tag small{font-size:11px}}
 @media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}*,*:before,*:after{animation:none!important;transition:none!important}}
 [hidden]{display:none!important}
+nav a{white-space:nowrap}
+.repo{display:inline-flex;align-items:center;gap:4px;min-height:40px;font-weight:600}
+.repo svg{width:15px;height:15px}
+@media(max-width:445px){nav{gap:12px;font-size:13px}}
+@media(max-width:365px){nav{gap:9px;font-size:12px}.repo svg{display:none}header .brand{gap:4px;font-size:20px}header .brand img{width:30px;height:30px}}
 @media(max-width:445px){.paneltop strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.detail~.row b{font-size:12px}.detail~.row strong{font-size:18px}}

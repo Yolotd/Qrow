@@ -13,5 +13,6 @@ foreach($file in 'index.html','site.css','site.js','sky.svg'){
     $body.Replace('../src/assets/','assets/').Replace('../dist/Qrow-Setup.exe','Qrow-Setup.exe') | Set-Content -LiteralPath (Join-Path $dest $file) -Encoding utf8 -NoNewline
 }
 Copy-Item -LiteralPath $pkg -Destination $dest
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../LICENSE') -Destination (Join-Path $dest 'LICENSE.txt')
 if((Get-FileHash $pkg).Hash -ne (Get-FileHash (Join-Path $dest 'Qrow-Setup.exe')).Hash){throw 'Installer mismatch'}
 Write-Output "Website ready at $dest"
