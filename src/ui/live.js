@@ -41,7 +41,7 @@ function windows(p){
   const n=Math.round(used?100-r.left:r.left),sel=primary(p)===r,low=r.left<=20;
   return button('pin:'+p.id+':'+i,'<span class="line"><span class="radio-dot '+(sel?'picked':'')+'"></span><b>'+esc(r.period)+'额度</b><span class="value '+(low?'low':'')+'">'+(expired(r)?'—':n+'<i>%</i>')+'</span></span>'+
    (expired(r)?'':track(n,low))+'<span class="info"><span data-t="'+(r.reset||'')+'">'+timing(r.reset)+'</span>'+(sel?'<span class="tail tick">首页与任务栏</span>':'')+'</span>','summary subrow','选择 '+esc(g)+' '+esc(r.period));
- }).join('')+'</section>').join('');
+ }).join('')+'</section>').join('')+(origin==='all'?portals(p):'');
 }
 function all(){
  const sorted=items.slice().sort((a,b)=>Number(!!b.rows.length)-Number(!!a.rows.length)||Number(b.detected)-Number(a.detected));

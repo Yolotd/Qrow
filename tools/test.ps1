@@ -10,7 +10,8 @@ foreach($line in Get-Content dist/SHA256SUMS.txt){
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $z=[IO.Compression.ZipFile]::OpenRead((Resolve-Path dist/AIQuota-win-x64.zip).Path)
 try {
-    if($z.Entries.Count -ne 8 -or ($z.Entries.FullName -match '[/\\]|agy\.exe|\.png|\.html|\.json|check\.txt')){throw 'Unexpected distribution content'}
+    $expected=@('AIQuota.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','providers.md')
+    if(Compare-Object $expected $z.Entries.FullName -CaseSensitive){throw 'Unexpected distribution content'}
 }finally{$z.Dispose()}
 $testDir=Join-Path $PWD 'build\checks\release'
 New-Item -ItemType Directory -Path $testDir -Force | Out-Null

@@ -5,20 +5,28 @@
 - [Codex App Server](https://learn.chatgpt.com/docs/app-server) 使用标准输入输出初始化后只发 `account/rateLimits/read`。先查 Windows 商店包，另查卸载登记、用户目录、npm 常见安装路径和 PATH。保留原始周期，按已用百分比换算剩余。
 - [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 通过 `agy usage --json` 获取模型组及窗口。仅处理成功、零轮次的 usage 数据。只采集比例与重置时间。个人用户使用 Google 账号登录，Gemini API Key 模式不可用。未找到客户端时展示安装指引。首次登录始终由用户在官方客户端完成。
 - [GitHub CLI](https://cli.github.com/) 使用已登录的 github.com 账号查询 Copilot 的高级请求。企业权限、计费变更或额度上限缺失会使比例不可用。Microsoft Copilot 不等同 GitHub Copilot。
-- [Claude Code](https://code.claude.com/docs/en/statusline) 有状态栏的 5 小时和 7 天字段，当前不替用户改写状态栏。商店版 Claude 只做安装检测。Cursor 需专门的订阅授权，当前不从编辑器提取会话。Grok 仅执行 `grok usage --json`，不进入 REPL。Gemini CLI 与 Antigravity 不合并。DeepSeek 的[余额接口](https://api-docs.deepseek.com/api/get-user-balance/)按币种计价，不作为时间窗口。
+- [Claude Code](https://code.claude.com/docs/en/statusline) 尝试实验性的 `get_usage` 控制请求，识别 5 小时、每周和模型窗口。若返回 `rate_limits_available=false`，显示原因。保持原有状态栏配置。商店版 Claude 只做安装检测。Cursor 需专门的订阅授权，当前不从编辑器提取会话。[Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs) 在命令可用时执行 `grok usage --json`，兼容已知的新旧计费字段。仅返回交互查询提示时不继续操作。Gemini CLI 与 Antigravity 不合并。DeepSeek 的[余额接口](https://api-docs.deepseek.com/api/get-user-balance/)按币种计价，不作为时间窗口。
 - 登录失效、接口不支持或超时会在「我的 AI」显示原因。界面采用手选优先、否则 5 小时优先的统一规则。有多个 5 小时窗口时优先 Gemini，否则按提供方顺序。多平台不会把不同来源的余额相加。
 
-## 国产套餐
+## 国内与海外套餐
 
-以下适配通过离线结构样例，未验证付费账号。授权只能来自用户明确配置给本应用的环境变量或官方命令行工具。页面和设置文件不接收密钥或额度。请勿把密钥放在截图、仓库、命令行历史或问题反馈中。
+在「我的 AI」中点选服务，可分别打开两地的官方控制台。安装软件、登录桌面客户端、获得套餐查询权限是三个独立步骤。六条接口均已验证未授权响应，并用离线样例检查读数。真实付费订阅仍需验证。
 
-|平台|授权与读取方式|识别规则|
+如需直接连接，请在 Windows 搜索「编辑账户的环境变量」，在用户变量中只为已订阅的地区配置下表对应的变量。值为该服务签发且具有套餐查询权限的密钥。重启本程序并刷新。无需输入额度。取消连接时删除对应变量并重启程序。环境变量可被同一用户的其他进程读取，请勿将密钥放进截图、命令行历史、仓库或问题反馈。
+
+|服务|用户变量|只读 GET 地址|
 |---|---|---|
-|[Kimi Code](https://www.kimi.com/resources/coding-plan)|为当前用户设置 `AIQUOTA_KIMI_KEY`，限定中国区 Kimi Code 密钥。只对 `https://api.kimi.com/coding/v1/usages` 发起 GET|识别新格式 5 小时、周、月总池的比例及旧格式计数。不将月池细分另加到总量|
-|[智谱 GLM](https://docs.bigmodel.cn/cn/coding-plan/extension/coding-tool-helper)|为当前用户设置 `AIQUOTA_GLM_KEY`，限定国内个人套餐。只查询 `https://open.bigmodel.cn/api/monitor/usage/quota/limit`|按明确的周期字段识别五小时和周。MCP 另列。团队项目、海外 Z.ai 未适配|
-|[MiniMax Token Plan](https://github.com/MiniMax-AI/cli)|安装并登录官方 mmx-cli。识别 mmx.exe 和常见 npm 目录，执行 `mmx quota show --output json`|读取明确的剩余比例，跳过不明确的计数、无限量与未知窗口。未提供可确定比例时显示原因|
+|[Kimi 国内](https://www.kimi.com/resources/coding-plan)|`AIQUOTA_KIMI_KEY`|https://api.kimi.com/coding/v1/usages|
+|[Kimi 海外](https://www.kimi.ai/help/kimi-code/membership-guide)|`AIQUOTA_KIMI_GLOBAL_KEY`|https://api.kimi.ai/coding/v1/usages|
+|[智谱 BigModel](https://docs.bigmodel.cn/cn/coding-plan/extension/coding-tool-helper)|`AIQUOTA_GLM_KEY`|https://open.bigmodel.cn/api/monitor/usage/quota/limit|
+|[Z.ai 海外](https://z.ai/manage-apikey/subscription)|`AIQUOTA_ZAI_KEY`|https://api.z.ai/api/monitor/usage/quota/limit|
+|[MiniMax 国内](https://platform.minimax.cn/console/usage)|`AIQUOTA_MINIMAX_CN_KEY`|https://api.minimax.cn/v1/token_plan/remains|
+|[MiniMax 海外](https://platform.minimax.io/subscribe/token-plan)|`AIQUOTA_MINIMAX_GLOBAL_KEY`|https://api.minimax.io/v1/token_plan/remains|
 
-Kimi 和 GLM 的请求拒绝跳转，密钥只发给上表各自固定的 HTTPS 域名。Windows 用户环境变量不是加密保险库。应用不访问其他工具的配置密钥。部分套餐查询属于服务端未承诺稳定的接口，接口变更应重新校验。阿里云百炼、火山方舟和百度千帆暂不列入已支持名单。
+- 两地可同时启用，首页每个平台仍显示一行。详情按地区分组。一个地区失败时，另一个仍可显示。查询拒绝重定向，失败后不会换区尝试。若同一平台两地密钥相同，暂停该平台查询。
+- Kimi 解析新旧结构的小时、周及月总池。智谱与 Z.ai 使用周期字段，MCP 单列。团队套餐尚未验证。
+- MiniMax 两地变量均未配置时尝试官方 `mmx quota show --output json`。仅读取明确的剩余比例，跳过含义不明的计数和无限量。地区地址参考 [MiniMax 官方 CLI](https://github.com/MiniMax-AI/cli/blob/95de8fee916b1f1ae1d96069b31b9d7be05ed391/src/client/endpoints.ts)。
+- 检测依据是可用命令及实际响应字段。部分接口兼容性未经服务商承诺。阿里云百炼、火山方舟和百度千帆尚未接入。
 
 ## 参考清单
 

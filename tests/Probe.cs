@@ -71,6 +71,10 @@ class Probe {
         t.rows.Clear();
         Readers.Glm(t,@"{""data"":{""limits"":[{""type"":""TOKENS_LIMIT"",""unit"":6,""percentage"":20},{""type"":""TOKENS_LIMIT"",""unit"":3,""percentage"":70}]}}");
         Check(t.rows[0].period=="每周"&&t.Primary(null).left==30);
+        string weeklyPin=t.rows[0].key;
+        t.rows.Clear();
+        Readers.Glm(t,@"{""data"":{""limits"":[{""type"":""TOKENS_LIMIT"",""unit"":3,""percentage"":70},{""type"":""TOKENS_LIMIT"",""unit"":6,""number"":1,""percentage"":20}]}}");
+        Check(t.Primary(weeklyPin).period=="每周"&&t.Primary(null).period=="5 小时");
         t.rows.Clear();
         Readers.MiniMax(t,@"{""model_remains"":[{""model_name"":""M"",""start_time"":1760000000000,""end_time"":1760018000000,""current_interval_remaining_percent"":75,""current_weekly_remaining_percent"":51},{""current_interval_usage_count"":2,""current_interval_total_count"":50}]}");
         Check(t.rows.Count==2&&t.Primary(null).period=="5 小时"&&t.Primary(null).left==75);

@@ -118,18 +118,23 @@ internal static partial class Readers {
             Add(p,key=="limit_7d"?"kimi-week":"kimi-"+key,"Kimi",key=="limit_7d"?"每周":key=="limit_5h"?"5 小时":"每月",100*(1-ratio),Date(Str(pool,"reset_time")));
         }
         Add(p,"kimi-week","Kimi","每周",LeftOf(main,"limit","used"),Date(Str(main,"resetTime")));
-        int i=0;
         foreach(var w in Items(data,"limits")){
             object window=Get(w,"window"),q=Get(w,"detail");
             var dur=Number(window,"duration");
             string unit=Str(window,"timeUnit");
             string label=unit=="TIME_UNIT_MINUTE"&&dur==300||unit=="TIME_UNIT_HOUR"&&dur==5?"5 小时":"滚动";
-            Add(p,label=="5 小时"?"kimi-limit_5h":"kimi-"+i++,"Kimi",label,LeftOf(q,"limit","used"),Date(Str(q,"resetTime")));
+            Add(p,label=="5 小时"?"kimi-limit_5h":"kimi-"+WindowId(unit,dur),"Kimi",label,LeftOf(q,"limit","used"),Date(Str(q,"resetTime")));
+        }
+    }
+    // Keep a pin on its original model and period even if the server reorders windows.
+    static string WindowId(string name,double? duration=null){
+        using(var hash=System.Security.Cryptography.SHA256.Create()){
+            var bytes=Encoding.UTF8.GetBytes(name+"|"+duration?.ToString(CultureInfo.InvariantCulture));
+            return BitConverter.ToString(hash.ComputeHash(bytes),0,10).Replace("-","");
         }
     }
     public static void Glm(Provider p,string json) {
         var data=Get(Parse(json),"data");
-        int i=0;
         foreach(var w in Items(data,"limits")){
             string type=Str(w,"type");
             if(type!="TOKENS_LIMIT"&&type!="CREDIT_LIMIT"&&type!="TIME_LIMIT")continue;
@@ -137,21 +142,20 @@ internal static partial class Readers {
             var remaining=LeftOf(w,"usage","currentValue")??100-percent;
             var unit=Number(w,"unit");var count=Number(w,"number");
             string period=unit==3&&(count==5||count==null)?"5 小时":unit==6&&(count==1||count==null)?"每周":"当前周期";
-            Add(p,"glm-"+i++,type=="TIME_LIMIT"?"MCP":"Coding Plan",period,remaining,Millis(w,"nextResetTime"));
+            Add(p,"glm-"+WindowId(type+"-"+period+(period=="当前周期"?unit?.ToString(CultureInfo.InvariantCulture):""),period=="当前周期"?count:null),type=="TIME_LIMIT"?"MCP":"Coding Plan",period,remaining,Millis(w,"nextResetTime"));
         }
     }
     public static void MiniMax(Provider p,string json) {
-        int i=0;
         foreach(var m in Items(Parse(json),"model_remains")){
             string model=Str(m,"model_name");
+            string id=WindowId(model);
             if(model.Length>22||model.Length==0)model="Token Plan";
             string label=Millis(m,"end_time")-Millis(m,"start_time")==18000?"5 小时":"当前周期";
             // usage_count changed direction across API versions; never infer it from its name.
             if(Number(m,"current_interval_status")!=3)
-                Add(p,"mm-"+i,model,label,Number(m,"current_interval_remaining_percent"),Millis(m,"end_time"));
+                Add(p,"mm-"+id,model,label,Number(m,"current_interval_remaining_percent"),Millis(m,"end_time"));
             if(Number(m,"current_weekly_status")!=3)
-                Add(p,"mm-week-"+i,model,"每周",Number(m,"current_weekly_remaining_percent"),Millis(m,"weekly_end_time"));
-            i++;
+                Add(p,"mm-week-"+id,model,"每周",Number(m,"current_weekly_remaining_percent"),Millis(m,"weekly_end_time"));
         }
     }
 }

@@ -34,6 +34,9 @@ const payload={items,busy:false,time:Math.floor(Date.now()/1000),dark:false,used
  await click('pin:9:0');assert.match(await page.locator('[data-act="windows:9"]').innerText(),/51/);
  await click('theme');assert.equal(await page.locator('html.dark').count(),1);
  await click('all');await click('info:1');await click('back');assert.equal(await page.locator('.device').count(),11);
+ await click('info:9');assert.equal(await page.locator('.portals button').count(),2);
+ await click('region:3');assert.equal(await page.evaluate(()=>messages.includes('region:3')),true);
+ await click('back');
  await click('info:8');await click('region:1');
  assert.equal(await page.evaluate(()=>messages.includes('region:1')),true);
  assert.equal(await page.locator('input,form,textarea').count(),0);

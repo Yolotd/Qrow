@@ -22,6 +22,7 @@ foreach($dll in 'Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinFor
 }
 Copy-Item 'build\webview\runtimes\win-x64\native\WebView2Loader.dll' $dest -Force
 Copy-Item 'src\ui\THIRD-PARTY-NOTICES.txt' $dest -Force
+Copy-Item 'docs\providers.md' $dest -Force
 if(Test-Path 'build\webview\LICENSE.txt'){Copy-Item 'build\webview\LICENSE.txt' "$dest\WebView2-LICENSE.txt" -Force}
 $assets=@('/resource:build\panel.html,panel.html')
 foreach($pic in Get-ChildItem src/assets -Filter *.png){$assets+="/resource:$($pic.FullName),$($pic.Name)"}
@@ -34,7 +35,7 @@ if($LASTEXITCODE){throw 'App build failed'}
 & ./build/Probe.exe
 if($LASTEXITCODE){throw 'Reader tests failed'}
 # Explicit allowlist excludes optional provider binaries, local preferences and account test output.
-$files=@('AIQuota.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt')
+$files=@('AIQuota.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','providers.md')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipPath=Join-Path $PWD 'dist\AIQuota-win-x64.zip'
 $stream=[IO.File]::Open($zipPath,[IO.FileMode]::Create)

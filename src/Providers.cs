@@ -272,7 +272,7 @@ internal static partial class Readers {
         var d=new Detection();
         var all=new[]{
             new Provider(0,"Codex","Codex App Server",d.Codex!=null,d.Codex==null?"未找到可用的 Codex 命令行程序":"","https://openai.com/codex/"),
-            new Provider(1,"Antigravity",(d.Desktop?"桌面版 · ":"")+(d.Ide?"IDE · ":"")+(d.Bundled?"随附 CLI":d.Agy!=null?"官方 CLI":"缺少 CLI"),d.Desktop||d.Ide||d.Agy!=null,d.Agy==null?"安装官方 CLI 1.5.22 或更高版本后刷新":"","https://antigravity.google/docs/getting-started/?tab=cli"),
+            new Provider(1,"Antigravity",(d.Desktop?"桌面版 · ":"")+(d.Ide?"IDE · ":"")+(d.Bundled?"随附 CLI":d.Agy!=null?"官方 CLI":"缺少 CLI"),d.Desktop||d.Ide||d.Agy!=null,d.Agy==null?"安装提供 usage 查询的官方 CLI 后刷新":"","https://antigravity.google/docs/getting-started/?tab=cli"),
             new Provider(2,"Claude",d.ClaudeCli!=null?"Claude Code":"Claude 桌面版",d.Claude||d.ClaudeCli!=null,d.ClaudeCli==null?"需要 Claude Code 的只读查询接口，桌面登录不等于 CLI 已授权":"","https://code.claude.com/docs/en/setup"),
             new Provider(3,"Copilot","GitHub CLI",d.Gh!=null||d.Copilot,d.Gh==null?"需要 GitHub CLI 并登录 GitHub":"","https://cli.github.com/"),
             new Provider(4,"Cursor","Cursor 编辑器",d.Cursor,"尚未接入订阅授权","https://cursor.com/download"),

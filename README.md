@@ -6,7 +6,7 @@ Windows 11 x64 测试版。在任务栏天气右侧查看 AI 图标和百分比�
 
 - 在 Windows 11 打开 `AIQuota-Setup.exe`，安装到当前用户的 `%LOCALAPPDATA%\Programs\AIQuotaWin`。开始菜单会增加“AI 额度”。退出后再次运行安装包可更新或卸载。安装包尚未签名。
 - 也可将 `AIQuota-win-x64.zip` 完整解压后运行 `AIQuota.exe`。需要 Windows 自带的 .NET Framework 4.8 和 [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。无需 Node.js 或 .NET SDK 即可使用主程序。
-- 反重力使用 Google 的 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)。已安装用户直接使用。缺失时可在安装向导中选装经 SHA-512 固定校验的官方组件，下载约 284 MiB，仅放在应用目录。也可从官网自行安装。Git 仓库和分发包不含 Google 可执行文件。
+- 反重力使用 Google 的 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)。已安装用户直接使用。缺失时可在安装向导中选装官方组件，按 Google 当前发布清单核对 SHA-512 和 Google LLC 数字签名，仅放在应用目录。也可从官网自行安装。Git 仓库和分发包不含 Google 可执行文件。
 - 只显示有有效读数的平台，每个平台占一行。有 5 小时窗口时默认优先。点击平台可选择模型组和周期，首页与任务栏保持一致。手选优先，周期消失时恢复默认。没有可用上限时不猜百分比。
 - 点「我的 AI」查看各平台的识别状态和诊断。右上角可刷新，设置里可选择每 5、10 或 15 分钟更新。右键托盘可退出。不设置开机自启。
 - 这是独立浮窗，不修改 Windows Explorer。任务栏适配以主显示器、底部居中排列为主。其他位置和自定义外壳可能只显示托盘。
@@ -16,10 +16,11 @@ Windows 11 x64 测试版。在任务栏天气右侧查看 AI 图标和百分比�
 |平台|当前实现|
 |---|---|
 |Codex|本机 App Server 查询实际返回的窗口，商店安装和常见 CLI 路径均有检查|
-|Antigravity|官方 agy 1.5.22+ 结构化查询，按模型组拆分小时与周额度，不要求桌面版保持打开|
+|Antigravity|检测官方 agy 的 usage 命令并查询结构化结果，按模型组拆分小时与周额度，不要求桌面版保持打开|
 |GitHub Copilot|已登录的 GitHub CLI 查询额度快照。该接口未公开承诺兼容，缺少有效上限时显示原因|
-|Kimi Code、智谱 GLM 个人版、MiniMax|已实现只读适配并做样例测试，仍需真实订阅验证。见[配置与参考](docs/providers.md)|
-|Claude、Cursor、Gemini CLI、Grok、DeepSeek|仅提供检测或说明。Grok 会尝试官方用量命令，尚无稳定的结构化解析。DeepSeek API 余额不折算成订阅额度|
+|Kimi Code、智谱 BigModel 与 Z.ai、MiniMax|国内和海外分别授权，已验证六条路径的未授权响应和额度样例，尚待真实订阅验证。见[配置与参考](docs/providers.md)|
+|Claude Code、Grok Build|尝试 CLI 只读查询，部分账号或客户端不会返回可用额度，桌面版已登录也可能没有 CLI 授权。|
+|Cursor、Gemini CLI、DeepSeek|提供检测或说明。DeepSeek API 余额不折算成订阅额度|
 
 没有输入额度的表单。程序不调用聊天或生成接口，不提取浏览器 Cookie，不读取会话正文。使用已存在的命令行登录会向相应平台查询。设置文件只保存显示方式、周期、刷新间隔和显示开关。测试用截图和控制台输出可能带有个人额度，禁止作为公开演示资料。
 
@@ -34,6 +35,8 @@ npm.cmd ci --prefix src/ui --ignore-scripts --no-audit --no-fund
 ```
 
 构建脚本获取微软 WebView2 SDK 并校验哈希，编译 WinForms、前端、安装器和离线读取器测试。产物位于 `dist/`。只分发安装包、便携 ZIP 和校验文件，勿打包本机整个运行目录。可选的 `./tools/test.ps1 -Live` 使用当前用户已登录的客户端查询真实额度，执行隔离的原生交互测试。测试不会控制第三方窗口。
+
+可选界面回归测试需要 Edge 和 Node.js 可加载的 `playwright` 模块。构建后运行 `node tests/panel.cjs`。该测试只使用合成样例。
 
 ## 仓库
 
