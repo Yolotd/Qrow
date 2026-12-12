@@ -60,8 +60,9 @@ function updateChips(){
  })
 }
 const reduce=matchMedia('(prefers-reduced-motion: reduce)')
+const still=()=>reduce.matches||document.body.classList.contains('paused')
 const animate=(node,keyframes,duration)=>{
- if(reduce.matches)return
+ if(still())return
  return node.animate(keyframes,{duration,easing:'cubic-bezier(.2,.85,.24,1)'})
 }
 let pop
@@ -86,7 +87,7 @@ el('try').onclick=()=>{
  chips.children[i].focus({preventScroll:true})
  const bottom=chips.getBoundingClientRect().bottom
  if(bottom>innerHeight-18||card.getBoundingClientRect().top<0)
-  chips.scrollIntoView({block:'end',behavior:reduce.matches?'instant':'smooth'})
+  chips.scrollIntoView({block:'end',behavior:still()?'instant':'smooth'})
 }
 el('overview').onclick=()=>show(active<0?0:-1)
 el('back').onclick=()=>show(-1)
@@ -121,7 +122,7 @@ const linked=target=>{
 }
 for(const event of ['pointerover','focusin'])document.addEventListener(event,e=>linked(e.target))
 card.addEventListener('pointermove',e=>{
- if(reduce.matches||e.pointerType!=='mouse')return
+ if(still()||e.pointerType!=='mouse')return
  const rect=card.getBoundingClientRect()
  card.style.setProperty('--x',(e.clientX-rect.left)+'px')
  card.style.setProperty('--y',(e.clientY-rect.top)+'px')
@@ -141,13 +142,39 @@ el('theme').onclick=()=>{
  el('theme').setAttribute('aria-pressed',String(night))
  el('theme').innerHTML=icon(night?'sun':'moon')
 }
+el('pause').onclick=()=>{
+ const paused=document.body.classList.toggle('paused')
+ el('pause').setAttribute('aria-pressed',String(paused))
+ el('pause').textContent=paused?'继续动效':'暂停动效'
+ if(paused){
+  pop?.cancel()
+  card.getAnimations({subtree:true}).filter(a=>!a.animationName).forEach(a=>a.cancel())
+ }
+}
+get('.copy small a').onclick=()=>{
+ if(!el('verify').hidden)el('verify').open=true
+}
+el('copyHash').onclick=async()=>{
+ const digest=el('digest')
+ try{
+  await navigator.clipboard.writeText(digest.textContent)
+  el('copied').textContent='已复制'
+ }catch{
+  const range=document.createRange()
+  range.selectNodeContents(digest)
+  const selection=window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+  el('copied').textContent='已选中，请手动复制'
+ }
+}
 const notes=[
  '打开并登录 Codex。Qrow 读取当前账号的额度和套餐，详情页可核对脱敏邮箱。',
  '在官方 Antigravity CLI 登录后查询。详情按模型组显示各自的周期和重置时间。',
  '在 Claude Code 登录。只有官方客户端返回有效额度窗口时才显示读数。',
  '在「我的 AI」中授权 DeepSeek。人民币和美元余额分别显示，切换到「已用」也保留原金额。',
  '需要在 GitHub CLI 登录。账号权限或计费方式可能影响可用读数。',
- 'Grok Build（原 Cursor）、Grok Bot 和 CLI 共用一个入口。查询需要官方 Grok CLI 登录。',
+ '请先在官方 Grok CLI 登录。Grok Build、Grok Bot 和 CLI 共用一个入口。',
  '在「我的 AI」选择 Kimi Code，打开本机授权，按订阅地区配置查询密钥。',
  '在「我的 AI」中选择智谱，按套餐所属地区授权 BigModel 或 Z.ai。',
  '在「我的 AI」选择 MiniMax，按订阅地区授权套餐查询。'

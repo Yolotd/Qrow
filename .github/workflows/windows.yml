@@ -30,3 +30,29 @@ jobs:
           if ($LASTEXITCODE) { throw 'Playwright install failed' }
           $env:NODE_PATH = Join-Path $PWD 'build/edge/node_modules'
           node tests/panel.cjs
+      - name: Build and test the website with this Windows installer
+        shell: pwsh
+        run: |
+          ./website/build.ps1
+          $env:NODE_PATH = Join-Path $PWD 'build/edge/node_modules'
+          node website/check.cjs
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: website/public
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: offline-tests
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: qrow-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
