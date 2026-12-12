@@ -1,0 +1,27 @@
+# Publish only reviewed project files
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/CONTRIBUTING.md
+!/SECURITY.md
+!/LICENSE
+!/src/
+!/tests/
+!/docs/
+!/tools/
+!/.github/
+**/node_modules/
+**/bin/
+**/obj/
+**/.env*
+**/*.user
+**/*.exe
+**/*.dll
+**/*.log
+**/*.pfx
+**/*.key
+**/*.zip
+**/*.local.*
+**/screenshots/
+**/*.session

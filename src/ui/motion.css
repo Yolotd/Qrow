@@ -1,0 +1,12 @@
+.rail{height:14px;position:relative;overflow:visible;mask-image:none;background:none;color:var(--accent);display:flex;align-items:center}
+.rail.low{color:var(--warn)}
+.rail::before{content:'';display:block;position:absolute;left:0;right:0;top:5px;height:4px;border-radius:10px;background:var(--track)}
+.rail i,.rail.low i{position:relative;height:4px;border-radius:20px;background:currentColor}
+.rail[data-effect="glow"] i{height:6px;overflow:hidden;background:linear-gradient(90deg,color-mix(in srgb,currentColor 54%,transparent),currentColor)}
+.rail[data-effect="glow"]::before{top:4px;height:6px}
+.rail[data-effect="glow"] .sweep::before{content:'';position:absolute;inset:0;transform:translateX(110%);background:linear-gradient(105deg,transparent 20%,#fff9,transparent 80%);animation:glint .57s ease-in-out both}
+@keyframes glint{from{transform:translateX(-110%)}to{transform:translateX(110%)}}
+.summary{gap:6px}.summary .info{margin-top:0}
+
+
+@media(max-height:530px){.summary{gap:3px}}

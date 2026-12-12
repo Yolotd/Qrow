@@ -1,0 +1,12 @@
+const fs=require('fs'), path=require('path');
+const root=path.resolve(__dirname,'..'),ui=path.join(root,'src/ui');
+const read=f=>fs.readFileSync(path.join(ui,f),'utf8');
+const modules=[path.join(ui,'node_modules')].filter(fs.existsSync);
+const esbuild=require(require.resolve('esbuild',{paths:modules.map(p=>path.dirname(p))}));
+const js=esbuild.buildSync({entryPoints:[path.join(ui,'entry.jsx')],bundle:true,minify:true,write:false,jsx:'automatic',target:'chrome120',legalComments:'inline',nodePaths:modules,define:{'process.env.NODE_ENV':'"production"'}}).outputFiles[0].text;
+const icons=['codex-color','antigravity-color','claude-color','githubcopilot','cursor','gemini-color','grok','deepseek-color','kimi-color','zhipu-color','minimax-color'];
+const images=icons.map(f=>'data:image/png;base64,'+fs.readFileSync(path.join(root,'src/assets',f+'.png')).toString('base64'));
+const css=['utility','style','motion','panel','skin','live'].map(f=>read(f+'.css')).join('\n');
+const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; font-src data:"><title>AI 额度</title><style>'+css+'</style><body><main id="panel" data-look="1" aria-label="AI 额度"></main><script>'+js+'</script><script>const images='+JSON.stringify(images)+';\n'+read('motion.js')+'\n'+read('live.js')+'</script></body></html>';
+if(Buffer.byteLength(html)>1800000)throw Error('WebView2 document size exceeded');
+fs.writeFileSync(path.join(root,'build/panel.html'),html);

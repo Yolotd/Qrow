@@ -1,0 +1,47 @@
+param([switch]$SkipUi)
+$ErrorActionPreference='Stop'
+Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
+$dest='dist\AIQuota'
+foreach($dir in 'build','build\checks',$dest){New-Item -ItemType Directory -Force -Path $dir | Out-Null}
+if(!(Test-Path 'build\webview.zip')){Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4370.26/microsoft.web.webview2.1.0.4370.26.nupkg' -OutFile 'build\webview.zip'}
+if((Get-FileHash 'build\webview.zip').Hash -ne '1C0DACAC84B70109B3FD42F90C53A0BA942ABC3A87590D7A4E0CCD86E4A06CF4'){throw 'WebView2 hash mismatch'}
+if(!(Test-Path build/webview/lib/net462)){Expand-Archive build/webview.zip -DestinationPath build/webview}
+if(!$SkipUi){node tools/build-ui.cjs; if($LASTEXITCODE){throw 'Frontend build failed'}}
+$fx="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+$sdk=Get-ChildItem "$env:ProgramFiles\dotnet\sdk" -Directory | Where-Object {Test-Path "$($_.FullName)\Roslyn\bincore\csc.dll"} | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$csc="$($sdk.FullName)\Roslyn\bincore\csc.dll"
+$common=@('/nologo','/nostdlib+','/optimize+','/utf8output','/platform:x64','/langversion:latest','/codepage:65001')
+foreach($dll in 'mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Web.Extensions','System.IO.Compression','System.IO.Compression.FileSystem','System.Xml','Microsoft.CSharp'){$common+="/r:$fx\$dll.dll"}
+$wv=@()
+foreach($dll in 'WindowsBase','UIAutomationTypes','UIAutomationClient'){$wv+="/r:$fx\WPF\$dll.dll"}
+Copy-Item 'src\assets\LICENSE-Lobe.txt' $dest -Force
+Copy-Item 'build\webview\NOTICE.txt' "$dest\WebView2-NOTICE.txt" -Force
+foreach($dll in 'Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll'){
+ Copy-Item "build\webview\lib\net462\$dll" $dest -Force
+ $wv+="/r:$dest\$dll"
+}
+Copy-Item 'build\webview\runtimes\win-x64\native\WebView2Loader.dll' $dest -Force
+Copy-Item 'src\ui\THIRD-PARTY-NOTICES.txt' $dest -Force
+if(Test-Path 'build\webview\LICENSE.txt'){Copy-Item 'build\webview\LICENSE.txt' "$dest\WebView2-LICENSE.txt" -Force}
+$assets=@('/resource:build\panel.html,panel.html')
+foreach($pic in Get-ChildItem src/assets -Filter *.png){$assets+="/resource:$($pic.FullName),$($pic.Name)"}
+$base=@('src/Detection.cs','src/Providers.cs','src/Plans.cs')
+dotnet $csc @common /target:exe "/out:build\Probe.exe" @base tests/Probe.cs
+if($LASTEXITCODE){throw 'Probe build failed'}
+if(!(Test-Path src/Host.cs)){return}
+dotnet $csc @common @wv @assets /target:winexe "/out:$dest\AIQuota.exe" @base src/Host.cs
+if($LASTEXITCODE){throw 'App build failed'}
+& ./build/Probe.exe
+if($LASTEXITCODE){throw 'Reader tests failed'}
+# Explicit allowlist excludes optional provider binaries, local preferences and account test output.
+$files=@('AIQuota.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt')
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zipPath=Join-Path $PWD 'dist\AIQuota-win-x64.zip'
+$stream=[IO.File]::Open($zipPath,[IO.FileMode]::Create)
+try{
+ $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create)
+ try{foreach($f in $files){[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dest $f),$f) | Out-Null}}finally{$zip.Dispose()}
+}finally{$stream.Dispose()}
+dotnet $csc @common /target:winexe "/out:dist\AIQuota-Setup.exe" "/resource:$zipPath,payload.zip" @base src/Setup.cs
+if($LASTEXITCODE){throw 'Setup build failed'}
+Get-FileHash dist/AIQuota-Setup.exe,dist/AIQuota-win-x64.zip | ForEach-Object {"$($_.Hash)  $([IO.Path]::GetFileName($_.Path))"} | Set-Content dist/SHA256SUMS.txt -Encoding ascii

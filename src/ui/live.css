@@ -1,0 +1,43 @@
+html,body{background:linear-gradient(135deg,#fbfdff,#e8f2fe 48%,#f3f5fc);margin:0}
+html.dark,html.dark body{background:linear-gradient(135deg,#222e40,#172438 80%,#192235)}
+#panel[data-look="1"]{width:calc(100vw - 2px);max-height:calc(100vh - 2px);inset:auto 1px 1px;position:fixed}
+#panel[data-look="1"] .quota-shell{background:linear-gradient(145deg,#ffffff66,#edf5ff33)}
+.dark #panel[data-look="1"] .quota-shell{background:linear-gradient(145deg,#141c3055,#12233733)}
+#panel .top{min-height:56px;padding:10px 13px 10px 17px}
+#panel .bottom{min-height:46px;gap:6px;padding:6px 14px}
+#panel .top h1{font-size:16px;gap:8px}
+#panel .summary .name{font-size:15px;gap:8px}
+#panel .summary .value{font-size:24px}
+#panel .summary .info{font-size:12px}
+#panel .summary .brand{width:23px;height:23px}
+#panel .square{width:29px;height:29px}
+#panel .summary .chev{width:13px}
+#panel .bottom small{margin-left:auto}
+#panel .top h1 small{font-size:11px;font-weight:500}
+.welcome{padding:31px 15px;text-align:center;font-weight:500}
+.group{padding:4px 5px 8px;margin:0;display:flow-root}
+.group h2{font-size:14px;margin:7px 10px;color:var(--ink)}
+.group .subrow{background:#8aaace0c}
+.group .subrow b{font-size:14px;font-weight:500}
+.group .subrow .value{font-size:21px!important}
+.radio-dot{width:13px;height:13px;border-radius:50%;border:1px solid var(--muted)}
+.radio-dot.picked{border:4px solid var(--accent)}
+.welcome small{display:block;font-weight:400;margin:9px auto;max-width:265px;line-height:1.7}
+.dotmark{display:inline-flex;align-items:center;gap:3px;height:22px;width:21px}
+.dotmark i{width:5px;height:13px;border-radius:3px;background:#67ade7}
+.dotmark i:nth-child(2){height:21px;background:#1476cb}
+.dotmark i:last-child{height:17px;background:#3894d8}
+.state-tag{padding-right:1px}
+.primary:disabled{opacity:.65}
+.device small{line-height:17px}
+.ghost{background:#9ebade26;padding:7px 10px;color:var(--accent);font-size:13px}
+.tick{color:var(--accent);font-size:12px}
+.bottom .reset{color:var(--accent);font-size:12px}
+#panel .my-link{font-size:12px;padding:6px 4px;text-decoration:none}
+.live-tools{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+.live-tools button{flex-grow:1}
+.dark img.mono{filter:invert(1)}
+.spin svg{animation:spin 1.6s infinite linear}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin svg{animation:none}}
+@media(max-width:370px){#panel .top h1{font-size:14px}#panel .summary .value{font-size:21px}#panel .summary .name{gap:5px}#panel .summary .name small{display:none}.info .tail{font-size:11px}}

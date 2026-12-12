@@ -1,0 +1,24 @@
+name: Windows package checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: npm.cmd ci --prefix src/ui --ignore-scripts --no-audit --no-fund
+      - run: ./tools/build.ps1
+      - run: ./tools/test.ps1
