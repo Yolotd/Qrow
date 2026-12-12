@@ -15,8 +15,9 @@ internal sealed class Detection {
     static readonly string Roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
     static readonly string[] InstallKeys = { @"Software\Microsoft\Windows\CurrentVersion\Uninstall", @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" };
     readonly List<Tuple<string,string>> registered = new List<Tuple<string,string>>();
-    public readonly string Codex, Agy, Gh, Grok, Mmx, MmxArgs;
-    public readonly bool Claude, ClaudeCode, Desktop, Ide, Copilot, Cursor, Gemini, GrokBot;
+    public readonly string Codex, Agy, Gh, Grok, Mmx, MmxArgs, FallbackAgy, ClaudeCli;
+    public readonly bool Claude, Desktop, Ide, Copilot, Cursor, Gemini, GrokBot;
+    public readonly string KimiDesktop, ZCodeDesktop, MiniDesktop;
     public readonly bool Bundled;
     public static string Pick(params string[] paths) {
         return paths.FirstOrDefault(p=>!String.IsNullOrWhiteSpace(p) && !p.StartsWith(@"\\") &&
@@ -59,13 +60,14 @@ internal sealed class Detection {
                 foreach(string sub in root.GetSubKeyNames()){
                     try{using(var k=root.OpenSubKey(sub)){
                         string name=k?.GetValue("DisplayName") as string;
-                        if(String.IsNullOrEmpty(name)||!new[]{"Antigravity","Cursor","Claude","Grok Bot","Codex","GitHub CLI","GitHub Copilot","Gemini CLI"}.Any(p=>name.StartsWith(p,StringComparison.OrdinalIgnoreCase)))continue;
+                        if(String.IsNullOrEmpty(name)||!new[]{"Antigravity","Cursor","Claude","Grok Bot","Grok Build","Codex","GitHub CLI","GitHub Copilot","Gemini CLI","ZCode","Kimi Code","MiniMax Code"}.Any(p=>name.StartsWith(p,StringComparison.OrdinalIgnoreCase)))continue;
                         foreach(string value in new[]{"InstallLocation","DisplayIcon"}) {
                             string p=k.GetValue(value) as string;
                             if(String.IsNullOrWhiteSpace(p))continue;
                             p=p.Split(',')[0].Trim().Trim('"');
                             if(p.Length<3||p[1]!=':'||p[2]!='\\')continue;
-                            if(p.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))p=Path.GetDirectoryName(p);
+                            if(value=="DisplayIcon")p=Path.GetDirectoryName(p);
+                            if(String.IsNullOrEmpty(p))continue;
                             registered.Add(Tuple.Create(name,p));
                         }
                     }}catch(Exception){}
@@ -86,24 +88,32 @@ internal sealed class Detection {
     }
     public Detection(){
         Index();
+        KimiDesktop=App("Kimi Code","Kimi Code.exe");
+        ZCodeDesktop=App("ZCode","ZCode.exe");
+        MiniDesktop=App("MiniMax Code","MiniMax Code.exe");
         string package=Package("OpenAI.Codex_2p2nqsd0c76g0");
         Codex=Pick(package==null?null:Path.Combine(package,@"app\resources\codex.exe"),App("Codex",@"resources\codex.exe"),NpmCodex(),Path.Combine(Home,@".local\bin\codex.exe"),Search("codex.exe"));
         var bundled=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"providers","agy.exe");
-        Agy=Pick(Path.Combine(Local,@"agy\bin\agy.exe"),Path.Combine(Home,@".local\bin\agy.exe"),App("Antigravity CLI","agy.exe"),bundled,Search("agy.exe"));
+        Agy=Pick(Path.Combine(Local,@"agy\bin\agy.exe"),Path.Combine(Home,@".local\bin\agy.exe"),App("Antigravity CLI","agy.exe"),Search("agy.exe"),bundled);
         Bundled=Agy==bundled;
+        FallbackAgy=Bundled?null:Pick(bundled);
         Gh=Pick(Path.Combine(ProgramFiles,@"GitHub CLI\gh.exe"),App("GitHub CLI","gh.exe"),Search("gh.exe"));
         Grok=Pick(Path.Combine(Home,@".grok\bin\grok.exe"),Search("grok.exe"));
         Mmx=Pick(Path.Combine(Home,@".local\bin\mmx.exe"),Search("mmx.exe"));
         MmxArgs="quota show --output json";
-        var js=Path.Combine(Roaming,@"npm\node_modules\mmx-cli\dist\mmx.mjs");
-        if(Mmx==null&&File.Exists(js)){
+        var js=Pick(Path.Combine(Roaming,@"npm\node_modules\mmx-cli\dist\mmx.mjs"),
+            Path.Combine(ProgramFiles,@"nodejs\node_modules\mmx-cli\dist\mmx.mjs"));
+        if(Mmx==null&&js!=null){
             Mmx=Pick(Path.Combine(ProgramFiles,@"nodejs\node.exe"),Search("node.exe"));
             MmxArgs="\""+js+"\" "+MmxArgs;
         }
         Desktop=App("Antigravity","Antigravity.exe")!=null;
         Ide=App("Antigravity IDE","Antigravity IDE.exe")!=null;
         Cursor=App("Cursor","Cursor.exe")!=null||Search("cursor.cmd")!=null;
-        ClaudeCode=File.Exists(Path.Combine(Home,@".local\bin\claude.exe"))||Search("claude.cmd")!=null||Search("claude.exe")!=null;
+        ClaudeCli=Pick(Path.Combine(Home,@".local\bin\claude.exe"),
+            Path.Combine(Roaming,@"npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe"),
+            Path.Combine(Roaming,@"npm\node_modules\@anthropic-ai\claude-code-win32-x64\claude.exe"),
+            Path.Combine(Local,@"Microsoft\WinGet\Links\claude.exe"),Search("claude.exe"));
         Claude=Package("AnthropicPBC.Claude_fnn82j28hfe8t")!=null||App("Claude","Claude.exe")!=null||File.Exists(Path.Combine(Local,@"AnthropicClaude\claude.exe"))||Search("claude-desktop-msstore.exe")!=null;
         Copilot=Search("copilot.exe")!=null||App("GitHub Copilot","copilot.exe")!=null;
         Gemini=Search("gemini.cmd")!=null||Search("gemini.exe")!=null||File.Exists(Path.Combine(Roaming,@"npm\gemini.cmd"));

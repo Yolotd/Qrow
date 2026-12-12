@@ -3,41 +3,96 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace Quota {
 internal static partial class Readers {
     // Only credentials explicitly assigned to this app, never an editor's login database.
     static string Config(string name) => Environment.GetEnvironmentVariable(name,EnvironmentVariableTarget.User)??Environment.GetEnvironmentVariable(name);
-    static Provider Plan(int id,string name,string variable,string url) {
-        bool present=!string.IsNullOrWhiteSpace(Config(variable));
-        return new Provider(id,name,"Coding Plan",present,present?"":"需在 Windows 用户环境变量中配置 "+variable+"，仅使用对应平台的套餐密钥。",url);
+    internal sealed class PlanRoute {
+        internal readonly int Id;
+        internal readonly string Label,Variable,Url,Console;
+        internal readonly bool Bearer;
+        internal PlanRoute(int id,string label,string variable,string url,string console,bool bearer=true){
+            Id=id;Label=label;Variable=variable;Url=url;Console=console;Bearer=bearer;
+        }
     }
-    static async Task QueryPlan(Provider p) {
-        if(!p.detected)return;
+    // Exact destinations. No cross-region retries, no HTTP redirects, no shared key.
+    internal static readonly PlanRoute[] Routes={
+        new PlanRoute(8,"Kimi 国内","AIQUOTA_KIMI_KEY","https://api.kimi.com/coding/v1/usages","https://www.kimi.com/code/console"),
+        new PlanRoute(8,"Kimi 海外","AIQUOTA_KIMI_GLOBAL_KEY","https://api.kimi.ai/coding/v1/usages","https://www.kimi.ai/code/console"),
+        new PlanRoute(9,"智谱 BigModel","AIQUOTA_GLM_KEY","https://open.bigmodel.cn/api/monitor/usage/quota/limit","https://bigmodel.cn/coding-plan/personal/usage",false),
+        new PlanRoute(9,"Z.ai 海外","AIQUOTA_ZAI_KEY","https://api.z.ai/api/monitor/usage/quota/limit","https://z.ai/manage-apikey/subscription",false),
+        new PlanRoute(10,"MiniMax 国内","AIQUOTA_MINIMAX_CN_KEY","https://api.minimax.cn/v1/token_plan/remains","https://platform.minimax.cn/console/usage"),
+        new PlanRoute(10,"MiniMax 海外","AIQUOTA_MINIMAX_GLOBAL_KEY","https://api.minimax.io/v1/token_plan/remains","https://platform.minimax.io/subscribe/token-plan")
+    };
+    static Provider Plan(int id,string name,string desktop,bool cli=false){
+        bool present=Routes.Any(r=>r.Id==id&&!string.IsNullOrWhiteSpace(Config(r.Variable)));
+        string via=desktop!=null?name+" 桌面版":cli?"MiniMax CLI":"Coding Plan";
+        string reason=desktop==null?"尚未连接编程套餐":"桌面版已安装，尚未连接套餐查询";
+        return new Provider(id,name,via,present||desktop!=null||cli,present||cli?"":reason,Routes.First(r=>r.Id==id).Console);
+    }
+    internal static bool RegionConflict(string a,string b){
+        return !string.IsNullOrWhiteSpace(a)&&!string.IsNullOrWhiteSpace(b)&&String.Equals(a.Trim(),b.Trim(),StringComparison.Ordinal);
+    }
+    public static void ParsePlan(Provider p,string json){
+        var data=Parse(json);
+        if(Get(data,"error")!=null||Get(data,"success") as bool?==false||Number(data,"code")==1001||
+           (Number(Get(data,"base_resp"),"status_code")??0)!=0){
+            p.note="套餐服务未返回有效授权或额度";return;
+        }
+        if(p.id==8)Kimi(p,json);else if(p.id==9)Glm(p,json);else if(p.id==10)MiniMax(p,json);
+        if(p.rows.Count==0)p.note="未返回可识别的套餐周期";
+    }
+    internal static void MergeRegion(Provider p,Provider result,PlanRoute route){
+        if(p.id!=route.Id||result.id!=p.id)throw new InvalidDataException();
+        bool global=route==Routes.Last(r=>r.Id==p.id);
+        foreach(var b in result.rows){
+            var label=route.Label+(b.group=="Coding Plan"||b.group=="Kimi"||b.group=="Token Plan"?"":" · "+b.group);
+            Add(p,(global?"global-":"")+b.key,label,b.period,b.left,b.reset);
+        }
+        p.regions.Add(new RegionStatus{label=route.Label,connected=result.rows.Count>0,note=result.note});
+    }
+    static async Task QueryPlan(Provider p,Detection d) {
+        var routes=Routes.Where(r=>r.Id==p.id).ToArray();
+        var keys=routes.Select(r=>Config(r.Variable)?.Trim()).ToArray();
+        if(RegionConflict(keys[0],keys[1])){p.note="两个地区配置了同一密钥，已暂停查询";return;}
+        if(keys.All(string.IsNullOrEmpty)){
+            if(p.id==10&&d.Mmx!=null){
+                p.via="MiniMax 官方 CLI";
+                await Task.Run(()=>Read(p,d.Mmx,d.MmxArgs,MiniMax));
+            }
+            return;
+        }
+        var results=await Task.WhenAll(routes.Select((route,i)=>QueryRegion(route,keys[i])));
+        for(int i=0;i<results.Length;i++)if(results[i]!=null)MergeRegion(p,results[i],routes[i]);
+        p.via=String.Join(" / ",p.regions.Select(r=>r.label));
+        p.note=String.Join(" · ",p.regions.Where(r=>!r.connected).Select(r=>r.label+" "+r.note));
+    }
+    static async Task<Provider> QueryRegion(PlanRoute route,string key) {
+        if(String.IsNullOrEmpty(key))return null;
+        var p=new Provider(route.Id,"","",true);
         try{
-            string key=Config(p.id==8?"AIQUOTA_KIMI_KEY":"AIQUOTA_GLM_KEY");
-            if(string.IsNullOrWhiteSpace(key)||key.Contains("\n")||key.Contains("\r")){p.note="套餐授权无效";return;}
-            string url=p.id==8?"https://api.kimi.com/coding/v1/usages":"https://open.bigmodel.cn/api/monitor/usage/quota/limit";
-            var req=(HttpWebRequest)WebRequest.Create(url);
-            req.AllowAutoRedirect=false;
-            req.Method="GET";req.Accept="application/json";req.Headers["Authorization"]=(p.id==8?"Bearer ":"")+key.Trim();
+            if(key.Contains("\n")||key.Contains("\r")){p.note="套餐授权无效";return p;}
+            var req=(HttpWebRequest)WebRequest.Create(route.Url);
+            req.AllowAutoRedirect=false;req.UseDefaultCredentials=false;
+            req.Method="GET";req.Accept="application/json";req.Headers["Authorization"]=(route.Bearer?"Bearer ":"")+key;
             using(var timer=new System.Threading.Timer(_=>req.Abort(),null,15000,-1))
             using(var reply=(HttpWebResponse)await req.GetResponseAsync()){
-                if(reply.StatusCode!=HttpStatusCode.OK||reply.ContentLength>524288){p.note="用量服务没有返回有效数据";return;}
+                if(reply.StatusCode!=HttpStatusCode.OK||reply.ContentLength>524288){p.note="额度服务返回异常";return p;}
                 using(var reader=new StreamReader(reply.GetResponseStream(),Encoding.UTF8)){
                     var chars=new char[524289];int n=await reader.ReadBlockAsync(chars,0,chars.Length);
                     if(n==chars.Length)throw new InvalidDataException();
-                    string json=new string(chars,0,n);
-                    if(p.id==8)Kimi(p,json);else Glm(p,json);
+                    ParsePlan(p,new string(chars,0,n));
                 }
             }
-            if(p.rows.Count==0)p.note="未返回支持的套餐窗口，请核对套餐与授权";
         }catch(WebException e){
             using(var reply=e.Response as HttpWebResponse){
-                p.note=reply==null?"网络连接失败或超时":Error(((int)reply.StatusCode).ToString());
+                p.note=reply==null?"连接失败或超时":reply.StatusCode==HttpStatusCode.Unauthorized?"请检查对应地区的套餐授权":Error(((int)reply.StatusCode).ToString());
             }
         }catch{p.note="无法识别套餐响应";}
+        return p;
     }
     static double? Number(object o,string key){
         double x;
