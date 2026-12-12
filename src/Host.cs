@@ -73,21 +73,21 @@ static class Host {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         using(var gate=new Mutex(true,Check?@"Local\AIQuotaWin-Check":@"Local\AIQuotaWin",out var first)){
-            if(!first){if(!Check)MessageBox.Show("Qrow 已在运行，可点击任务栏图标查看。");return 0;}
+            if(!first){if(!Check)MessageBox.Show(Locale.T("Qrow 已在运行，可点击任务栏图标查看。"));return 0;}
 #if QUOTA_DIAGNOSTICS
             File.WriteAllText(Report,"");
 #endif
             try{
                 if(string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))throw new Exception();
             }catch{
-                if(!Check&&MessageBox.Show("需要 Microsoft Edge WebView2 运行时。打开微软安装页面？","Qrow",MessageBoxButtons.YesNo)==DialogResult.Yes)
+                if(!Check&&MessageBox.Show(Locale.T("需要 Microsoft Edge WebView2 运行时。打开微软安装页面？"),"Qrow",MessageBoxButtons.YesNo)==DialogResult.Yes)
                     Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/");
                 Log("WebView2 missing");return 2;
             }
             try{
                 using(var f=new Popup()){Application.Run(f);}
                 return Environment.ExitCode;
-            }catch(Exception e){Log(e.GetType().Name+" "+e.StackTrace);if(!Check)MessageBox.Show("启动失败，请确认已完整安装 Qrow并安装 WebView2。");return 3;}
+            }catch(Exception e){Log(e.GetType().Name+" "+e.StackTrace);if(!Check)MessageBox.Show(Locale.T("启动失败，请确认已完整安装 Qrow并安装 WebView2。"));return 3;}
         }
     }
 }
@@ -353,16 +353,21 @@ internal sealed partial class Popup:Form {
     Provider[] items=new Provider[0];
     AccountChoices choices=new AccountChoices();
     float ScaleFactor=>Math.Max(1,Host.GetDpiForWindow(Handle)/96f);
+    string language="auto",trayLabel="AI 额度";
+    void TrayLabel(string label){
+        trayLabel=label;tray.Text="Qrow · "+Locale.T(label);
+    }
     internal Popup(){
-        Text="Qrow · AI 额度";ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
+        Text="Qrow · "+Locale.T("AI 额度");ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
         AutoScaleMode=AutoScaleMode.None;TopMost=!Host.Check;BackColor=Color.FromArgb(240,246,253);
         Bounds=new Rectangle(-9000,-9000,410,315);
         if(!Host.Check){
             LocalData.Prepare(LocalData.Folder);
             try{
-                Readers.accountSalt=LocalData.IdentitySalt(LocalData.Folder);
                 choices=new AccountChoices(LocalData.Folder);
-            }catch{tray.Text="Qrow · 账号偏好不可用";}
+                if(choices.LoadFailed)TrayLabel("部分账号偏好不可用");
+                Readers.accountSalt=LocalData.IdentitySalt(LocalData.Folder);
+            }catch{TrayLabel("账号偏好不可用");}
             try{
                 var lines=LocalData.Load(LocalData.Folder);
                 var legacy=Path.Combine(LocalData.Root,"appearance.txt");
@@ -371,7 +376,7 @@ internal sealed partial class Popup:Form {
                     if(new FileInfo(legacy).Length<=4096)lines=File.ReadAllLines(legacy);
                 }
                 foreach(var line in lines)Option(line,false);
-            }catch{tray.Text="Qrow · 未能读取本机偏好";}
+            }catch{TrayLabel("未能读取本机偏好");}
         }
         // The native child repaints before Chromium resumes after Show(). Match
         // DWM's black glass surface (or the solid fallback) during that frame.
@@ -385,7 +390,7 @@ internal sealed partial class Popup:Form {
         tray.BalloonTipClicked+=(s,e)=>ViewUpdate();
         tray.ContextMenuStrip=menu;stripForm.ContextMenuStrip=menu;
         tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Icon=tray.Icon;tray.Text="Qrow · AI 额度";tray.Visible=!Host.Check;
+        Icon=tray.Icon;TrayLabel(trayLabel);tray.Visible=!Host.Check;
         timer.Tick+=(s,e)=>{
             CheckRefresh();
             CheckAutomaticUpdate();
@@ -395,7 +400,7 @@ internal sealed partial class Popup:Form {
     }
     void Fail(string text){
         Host.Log(text);Environment.ExitCode=4;
-        if(!Host.Check)MessageBox.Show("额度面板启动失败，请检查 WebView2 运行时。","Qrow");
+        if(!Host.Check)MessageBox.Show(Locale.T("额度面板启动失败，请检查 WebView2 运行时。"),"Qrow");
         Close();
     }
     async void Start(object sender,EventArgs args){
@@ -460,6 +465,10 @@ internal sealed partial class Popup:Form {
         var a=msg.Split(':');
         if(a.Length<2||msg.Length>100||msg.Any(char.IsControl))return;
         switch(a[0]){
+            case "language":
+                if(a.Length!=2||!Locale.Use(a[1]))return;
+                language=a[1];Text="Qrow · "+Locale.T("AI 额度");TrayLabel(trayLabel);
+                break;
             case "updates":automaticUpdates=a[1]=="1";break;
             case "used":used=a[1]=="1";break;
             case "dark":dark=a[1]=="1";if(ready)glassEnabled=Backdrop.Apply(this,dark,true);break;
@@ -480,27 +489,27 @@ internal sealed partial class Popup:Form {
             default:return;
         }
         if(save&&!Host.Check)try{
-            LocalData.Save(LocalData.Folder,String.Join("\n",new[]{"transparency:"+transparency,"updates:"+(automaticUpdates?1:0),"used:"+(used?1:0),"dark:"+(dark?1:0),"strip:"+(visibleStrip?1:0),"interval:"+interval,"width:"+width,"motion:"+(motion?1:0)}.Concat(hidden.Select(id=>"visible:"+id+":0"))));
-        }catch{tray.Text="Qrow · 本次偏好未保存";}
+            LocalData.Save(LocalData.Folder,String.Join("\n",new[]{"language:"+language,"transparency:"+transparency,"updates:"+(automaticUpdates?1:0),"used:"+(used?1:0),"dark:"+(dark?1:0),"strip:"+(visibleStrip?1:0),"interval:"+interval,"width:"+width,"motion:"+(motion?1:0)}.Concat(hidden.Select(id=>"visible:"+id+":0"))));
+        }catch{TrayLabel("本次偏好未保存");}
     }
-    bool startingLogin;
+    SignIn.Attempt activeLogin;
     async void StartLogin(int id){
-        if(Host.Check||!Visible||startingLogin||closing)return;
+        if(Host.Check||!Visible||closing)return;
         if(id==6){
-            if(!items.Any(p=>p.id==6&&!p.pending&&p.note=="需登录 Grok CLI"))return;
+            if(!items.Any(p=>p.id==6&&!p.pending&&p.note=="需登录 Grok CLI")){
+                Send(new{kind="login",message="登录状态已变化，请重新检测",waiting=false});return;
+            }
         }else if(!SignIn.Independent(id))return;
-        startingLogin=true;
-        try{
-            var message=await Task.Run(()=>SignIn.Open(id));
-            if(closing)return;
-            Send(new{kind="login",message=String.IsNullOrEmpty(message)?"等待登录…":message});
-            if(!String.IsNullOrEmpty(message))return;
-            while(!closing&&SignIn.Busy)await Task.Delay(1000);
-            if(closing)return;
-            Send(new{kind="login",message=SignIn.Completed?"已登录":"登录未完成"});
-            if(SignIn.Completed)await RefreshAccount(id,id==6);
-        }catch{if(!closing)Send(new{kind="login",message="无法启动登录"});}
-        finally{startingLogin=false;}
+        var attempt=SignIn.Begin();
+        if(attempt==null){Send(new{kind="login",message="登录进行中",waiting=true});return;}
+        activeLogin=attempt;
+        Send(new{kind="login",message="等待登录…",waiting=true});
+        _=Task.Run(()=>attempt.Run(id));
+        var message=await attempt.Result;
+        if(closing||activeLogin!=attempt)return;
+        activeLogin=null;
+        Send(new{kind="login",message,waiting=false});
+        if(message=="已登录")await RefreshAccount(id,id==6);
     }
     readonly HashSet<int> accountReads=new HashSet<int>();
     readonly HashSet<int> replaced=new HashSet<int>();
@@ -562,6 +571,7 @@ internal sealed partial class Popup:Form {
             case "refresh":RefreshData();break;
             case "checkUpdate":CheckUpdate(true);break;
             case "cancelUpdate":download?.Cancel();break;
+            case "cancelLogin":if(Visible)activeLogin?.Cancel();break;
             case "quit":Close();break;
             default:
                 if(msg.StartsWith("display:",StringComparison.Ordinal)||msg.StartsWith("detach:",StringComparison.Ordinal))AccountAction(msg);
@@ -610,7 +620,7 @@ internal sealed partial class Popup:Form {
     void Send(object data){if(ready&&!closing)web.CoreWebView2.PostWebMessageAsJson(Readers.Json(data));}
     void Sync(){
         foreach(var root in items)choices.Apply(root);
-        Send(new{items,busy,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed=missing.Any(id=>!hidden.Contains(id))});
+        Send(new{items,busy,language,systemLanguage=Locale.SystemCode,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed=missing.Any(id=>!hidden.Contains(id))});
     }
     void CheckRefresh(){
         if(busy||closing||authorizing||accountReads.Count!=0)return;
@@ -744,7 +754,7 @@ internal sealed partial class Popup:Form {
                 if(p.starting&&p.pending&&!p.HasValue()){list.Add(Tuple.Create(p.id,"…"));continue;}
                 string prior=p.stale?"≈":"";
                 if(p.credits!=""&&p.rows.Count==0){
-                    list.Add(Tuple.Create(p.id,prior+p.credits+" 积分"));continue;
+                    list.Add(Tuple.Create(p.id,prior+p.credits+" "+Locale.T("积分")));continue;
                 }
                 if(p.balances.Count>0){
                     var amount=String.Join(" / ",p.balances.Select(bal=>(bal.currency=="CNY"?"¥":"$")+bal.amount));
@@ -752,7 +762,7 @@ internal sealed partial class Popup:Form {
                 }
                 var b=p.Primary();
                 if(b==null)continue;
-                string value=b.reset<=Readers.Now?"—":prior+Math.Round(used?100-b.left:b.left,MidpointRounding.AwayFromZero)+"%";
+                string value=b.reset<=Readers.Now?"—":prior+b.Percent(used);
                 list.Add(Tuple.Create(p.id,value));
             }
             stripForm.scale=scale;
@@ -798,7 +808,7 @@ internal sealed partial class Popup:Form {
             if(stats!="\"["+expected+",true,true]\"")throw new Exception("Render failed");
             using(var f=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"live.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
             if(items[1].rows.Count>0){
-                if(items[1].rows.Any(r=>r.period=="5 小时")&&await core.ExecuteScriptAsync("document.querySelector('[data-act=\"windows:1\"] .period').textContent.includes('5 小时')")!="true")throw new Exception("Default period mismatch");
+                if(items[1].rows.Any(r=>r.period=="5 小时")&&await core.ExecuteScriptAsync("document.querySelector('[data-act=\"windows:1\"] .period').dataset.period==='5 小时'")!="true")throw new Exception("Default period mismatch");
                 await core.ExecuteScriptAsync("document.querySelector('[data-act=\"windows:1\"]').click()");
                 await Task.Delay(600);
                 if(await core.ExecuteScriptAsync("document.querySelectorAll('.periodrow').length")!=items[1].rows.Count.ToString())throw new Exception("Window count failed");
@@ -833,7 +843,7 @@ internal sealed partial class Popup:Form {
     void TryTest(){}
 #endif
     protected override void OnFormClosing(FormClosingEventArgs e){
-        closing=true;download?.Cancel();watch?.Dispose();timer.Stop();tray.Visible=false;stripForm.Close();
+        closing=true;activeLogin?.Cancel();download?.Cancel();watch?.Dispose();timer.Stop();tray.Visible=false;stripForm.Close();
         base.OnFormClosing(e);
     }
     protected override void Dispose(bool disposing){

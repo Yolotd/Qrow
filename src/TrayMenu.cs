@@ -21,10 +21,17 @@ internal sealed class TrayMenu:ContextMenuStrip {
     protected override void OnOpening(System.ComponentModel.CancelEventArgs e){
         dark=theme();
         scale=Math.Max(1,Host.GetDpiForWindow(Handle)/96f);
-        Size=new Size(Px(152),Px(35)*3+Px(9)+Padding.Vertical);
+        int width=Px(152);
+        using(var font=new Font("Microsoft YaHei UI",13*scale,FontStyle.Regular,GraphicsUnit.Pixel)){
+            foreach(ToolStripItem item in Items)if(item is Entry command){
+                command.Translate();
+                width=Math.Max(width,Px(58)+TextRenderer.MeasureText(command.Text,font).Width);
+            }
+        }
+        Size=new Size(width,Px(35)*3+Px(9)+Padding.Vertical);
         foreach(ToolStripItem item in Items){
             item.AutoSize=false;item.Margin=Padding.Empty;
-            item.Size=new Size(Px(152),Px(item is ToolStripSeparator?9:35));
+            item.Size=new Size(width,Px(item is ToolStripSeparator?9:35));
         }
         glass=Backdrop.Apply(this,dark);
         base.OnOpening(e);
@@ -44,9 +51,11 @@ internal sealed class TrayMenu:ContextMenuStrip {
     }
     sealed class Entry:ToolStripMenuItem {
         readonly int id;
-        internal Entry(string label,int id,Action action):base(label){
-            this.id=id;AccessibleName=label;Click+=(s,e)=>action();
+        readonly string key;
+        internal Entry(string label,int id,Action action){
+            this.id=id;key=label;Translate();Click+=(s,e)=>action();
         }
+        internal void Translate(){Text=AccessibleName=Locale.T(key);}
         internal void Draw(Graphics g,TrayMenu m){
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;

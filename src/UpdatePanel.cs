@@ -35,7 +35,7 @@ internal sealed partial class Popup {
             if(result==null)updateMessage="已是最新版本";
             else if(!manual&&lastNotice!=result.Tag){
                 lastNotice=result.Tag;
-                tray.ShowBalloonTip(6000,"Qrow "+Updates.ParseTag(result.Tag).ToString(3),"有新版本，点击查看更新内容",ToolTipIcon.Info);
+                tray.ShowBalloonTip(6000,"Qrow "+Updates.ParseTag(result.Tag).ToString(3),Locale.T("有新版本，点击查看更新内容"),ToolTipIcon.Info);
             }
         }catch(WebException ex){
             using(var response=ex.Response as HttpWebResponse){

@@ -17,6 +17,10 @@ internal sealed class Bucket {
     public string key, group, period;
     public double left;
     public long? reset;
+    internal string Percent(bool used){
+        double value=used?100-left:left;
+        return value>0&&value<1?"<1%":value>99&&value<100?">99%":Math.Round(value,MidpointRounding.AwayFromZero)+"%";
+    }
 }
 internal sealed class RegionStatus {
     public string label,note,plan;
@@ -39,7 +43,9 @@ internal sealed class Provider {
     public long updatedAt;
     public string account="";
     // Only the transient handle crosses into WebView. Never send keys or profile paths.
-    internal string accountKey="",displayKey="",profileHome="";
+    internal string accountKey="",displayKey="",profileHome="",cliHome="";
+    // A skipped profile is distinct from one that was queried and signed out.
+    internal bool skipped,partial,fromAlternate,profilesListed;
     public string entry=Guid.NewGuid().ToString("N");
     public string displayEntry="";
     public bool pinned,unavailable;
@@ -54,6 +60,12 @@ internal sealed class Provider {
     }
     internal Provider Display()=>Accounts().FirstOrDefault(a=>a.entry==displayEntry&&a.HasValue())??this;
     internal Provider Snapshot()=> (Provider)MemberwiseClone();
+    internal Provider AccountSnapshot(){
+        var copy=Snapshot();
+        copy.alternate=alternate?.Snapshot();
+        copy.extraAccounts=extraAccounts.Select(q=>q.Snapshot()).ToList();
+        return copy;
+    }
     internal bool? signedIn;
     internal int sessionCount=-1;
     public List<string> otherAccounts=new List<string>();
@@ -87,6 +99,7 @@ internal sealed class Provider {
         if(HasValue())return this;
         var selected=extraAccounts.FirstOrDefault(x=>x.HasValue())??(alternate?.HasValue()==true?alternate:null);
         if(selected==null)return this;
+        if(selected==alternate)selected.fromAlternate=true;
         selected.name=name;if(selected.action=="")selected.action=action;
         selected.extraAccounts=extraAccounts.Where(x=>x!=selected).ToList();
         if(alternate!=selected)selected.alternate=alternate;
@@ -129,29 +142,35 @@ internal sealed class GoogleFlight {
 }
 internal sealed class AccountChoices {
     readonly Dictionary<int,string> choices=new Dictionary<int,string>();
+    readonly HashSet<int> failed=new HashSet<int>();
+    internal bool LoadFailed=>failed.Count!=0;
     readonly string folder;
     internal AccountChoices(string path=null){
         folder=path;
         if(folder==null)return;
         foreach(int id in new[]{0,2,7,8,9,10}){
-            var key=LocalData.LoadChoice(folder,id);
-            if(key!="")choices[id]=key;
+            try{
+                var key=LocalData.LoadChoice(folder,id);
+                if(key!="")choices[id]=key;
+            }catch(Exception){failed.Add(id);}
         }
     }
     internal bool Select(Provider root,string entry){
         string key="";
         if(entry!="auto"){
             var target=root.Accounts().FirstOrDefault(a=>a.entry==entry);
-            if(target==null||!target.selectable||root.Accounts().Count(a=>a.ChoiceKey==target.ChoiceKey)!=1)return false;
+            if(target==null||!target.selectable||root.Accounts().Count(a=>a.HasValue()&&a.ChoiceKey==target.ChoiceKey)!=1)return false;
             key=target.ChoiceKey;
         }
         if(folder!=null)LocalData.SaveChoice(folder,root.id,key);
+        failed.Remove(root.id);
         if(key=="")choices.Remove(root.id);else choices[root.id]=key;
         Apply(root);return true;
     }
     internal void Apply(Provider root){
-        root.pinned=choices.TryGetValue(root.id,out var key);
-        var match=root.pinned?root.Accounts().FirstOrDefault(q=>q.ChoiceKey==key&&q.HasValue()):null;
+        bool loaded=choices.TryGetValue(root.id,out var key);
+        root.pinned=loaded||failed.Contains(root.id);
+        var match=loaded?root.Accounts().FirstOrDefault(q=>q.ChoiceKey==key&&q.HasValue()):null;
         root.unavailable=root.pinned&&match==null;
         root.displayEntry=(match??root).entry;
     }
@@ -160,24 +179,52 @@ internal static class RefreshPolicy {
     internal static void MergeAll(Provider[] previous,Provider[] results){
         for(int i=0;i<results.Length;i++){
             var old=previous.FirstOrDefault(q=>q.id==results[i].id);
-            if(old!=null)results[i]=Merge(old,results[i]);
+            var item=old==null?results[i]:Merge(old,results[i]);
+            // Promote only after matching snapshots. Progress messages can share
+            // completed rows with the final result, but not mutable account lists.
+            if(!item.HasValue()&&item.Accounts().Any(a=>a.HasValue())){
+                bool waiting=item.pending;
+                item=item.AccountSnapshot().WithAvailableAccount();
+                item.pending=waiting;
+            }
+            results[i]=item;
         }
     }
     internal static Provider Merge(Provider previous,Provider current){
-        if(current.pending)return previous;
         if(current.id!=previous.id)return current;
+        if(current.pending&&!current.partial)return previous;
         var old=previous.Accounts().ToArray();
+        // A provider-wide rejection can arrive before we have an inventory.
+        // An explicitly empty inventory, in contrast, means profiles were removed.
+        if(current.independent&&!current.profilesListed&&current.note==Readers.RateLimited&&
+           current.extraAccounts.Count==0&&previous.extraAccounts.Count>0){
+            current=current.AccountSnapshot();
+            foreach(var prior in previous.extraAccounts.Where(a=>a.signedIn!=false&&a.HasValue())){
+                if(prior.accountKey==current.accountKey&&prior.profileHome==current.profileHome)continue;
+                var paused=prior.LastSuccessful(Readers.RateLimited);
+                paused.skipped=true;
+                current.extraAccounts.Add(paused);
+            }
+        }
         Provider Retain(Provider q){
             if(q.HasValue()||q.signedIn==false)return q;
-            var prior=q.accountKey==""?(q==current&&previous.accountKey==""?previous:null):
-                old.FirstOrDefault(x=>x.accountKey==q.accountKey&&x.HasValue());
-            if(prior==null||!prior.HasValue()||q.account!=""&&q.account!=prior.account||
-                q.plan!=""&&q.plan!=prior.plan)return q;
-            if(q.note!=Readers.QueryFailure&&!q.note.Contains("超时")&&!q.note.Contains("请求过于频繁")&&
+            if(!q.skipped&&q.note!=Readers.QueryFailure&&!q.note.Contains("超时")&&!q.note.Contains("请求过于频繁")&&
                 !q.note.Contains("额度服务返回异常"))return q;
+            bool unknownDuringTimeout=q.independent&&q.note.Contains("超时")&&q.account==""&&q.accountKey==""&&q.signedIn==null;
+            var candidates=old.Where(x=>x.id==q.id&&x.signedIn!=false&&
+                (x.fromAlternate||x==previous.alternate)==(q.fromAlternate||q==current.alternate)&&
+                String.Equals(x.profileHome,q.profileHome,StringComparison.OrdinalIgnoreCase)&&
+                String.Equals(x.cliHome,q.cliHome,StringComparison.OrdinalIgnoreCase)&&
+                x.displayKey==q.displayKey&&(x.accountKey==q.accountKey||q.skipped&&q.accountKey==""||unknownDuringTimeout)&&
+                (q.account==""||q.account==x.account)&&(q.plan==""||q.plan==x.plan)).ToArray();
+            if(candidates.Length!=1)return q;
+            var prior=candidates[0];
+            if(!prior.HasValue()&&!q.skipped)return q;
             var copy=q.LastSuccessful(q.note);
+            copy.pending=q.pending;
+            copy.stale=prior.HasValue()&&(!q.pending||prior.stale);
             copy.rows=prior.rows;copy.balances=prior.balances;copy.credits=prior.credits;copy.updatedAt=prior.updatedAt;
-            copy.account=prior.account;copy.plan=prior.plan;
+            copy.account=prior.account;copy.accountKey=prior.accountKey;copy.plan=prior.plan;
             return copy;
         }
         if(current.alternate==null&&current.extraAccounts.Count==0)return Retain(current);
@@ -223,7 +270,7 @@ internal static partial class Readers {
     }
     static void Add(Provider p,string key,string group,string period,double? value,long? reset) {
         if(value==null||value<0||value>100||p.rows.Any(r=>r.key==key)||p.rows.Count>=20)return;
-        p.rows.Add(new Bucket{key=key,group=group,period=period,left=Math.Round(value.Value,2),reset=reset});
+        p.rows.Add(new Bucket{key=key,group=group,period=period,left=value.Value,reset=reset});
     }
     internal const string QueryFailure="查询失败";
     internal const string RateLimited="请求过于频繁，请稍后刷新";
@@ -414,14 +461,30 @@ internal static partial class Readers {
             groups.Add(new KeyValuePair<string,object>("codex",codex));
         if(main!=null)groups.Add(new KeyValuePair<string,object>("codex",main));
         if(map!=null)groups.AddRange(map.Where(pair=>pair.Key!="codex"));
-        var seen=new HashSet<string>();
+        string owner=p.accountKey;
         foreach(var pair in groups){
             var g=pair.Value;if(g==null)continue;
             string id=LimitId(g);if(id=="")id=pair.Key;
             if(id=="")continue;
             if(id.Equals("codex",StringComparison.OrdinalIgnoreCase))id="codex";
+            if(!ReferenceEquals(g,main)&&!String.Equals(id,pair.Key,StringComparison.OrdinalIgnoreCase)){
+                if(pair.Key=="codex"){p.note="额度分组不一致";return;}
+                continue;
+            }
             if(id.Length>48||!id.All(c=>char.IsLetterOrDigit(c)||"-_ .".Contains(c)))continue;
-            if(!seen.Add(id))continue;
+            bool fallback=ReferenceEquals(g,main)&&groups[0].Value!=main;
+            if(fallback&&id=="codex"&&p.rows.Any(r=>r.group=="Codex")){
+                // The explicitly mapped group outranks a legacy summary. Only
+                // a missing window can be supplied by a compatible summary.
+                if(PlanLabel(g)!=""&&p.plan!=""&&PlanLabel(g)!=p.plan)continue;
+            }
+            var addresses=new[]{Str(g,"email"),Str(Get(g,"account"),"email")}.Where(s=>s!="").ToArray();
+            if(addresses.Any(s=>AccountLabel(s)==""||owner!=""&&IdentityKey(s)!=owner)||
+               addresses.Distinct(StringComparer.OrdinalIgnoreCase).Count()>1){
+                if(fallback&&p.HasValue())continue;
+                ClearProfile(p,ChangedAccount);return;
+            }
+            if(addresses.Length!=0)owner=IdentityKey(addresses[0]);
             if(id=="codex"){
                 string plan=PlanLabel(g);
                 if(p.plan!=""&&plan!=""&&p.plan!=plan){
@@ -435,6 +498,7 @@ internal static partial class Readers {
                 if(id=="codex"&&w!=null)Host.Log("Codex "+field+" windowDurationMins="+(minutes?.ToString()??"unknown"));
 #endif
                 string period=minutes==10080?"每周":minutes==null||minutes<=0?"当前周期":minutes%1440==0?minutes/1440+" 天":minutes%60==0?minutes/60+" 小时":minutes+" 分钟";
+                if(fallback&&minutes>0&&p.rows.Any(r=>r.group==(id=="codex"?"Codex":id)&&r.period==period))continue;
                 Add(p,id+"-"+field,id=="codex"?"Codex":id,period,100-(Num(w,"usedPercent")??Num(w,"used_percent")),Epoch(w,"resetsAt")??Epoch(w,"resets_at"));
             }
         }
@@ -929,7 +993,11 @@ internal static partial class Readers {
     static async Task Read(Provider p,string path,string args,Action<Provider,string> parse,string profile=null,int timeoutMs=25000){
         if(path==null)return;
         string source="cli:"+p.id;
-        if(Paused(source)){p.note=RateLimited;return;}
+        if(!p.removable){
+            string key=p.id==1?"AGY_HOME":p.id==2?"CLAUDE_CONFIG_DIR":p.id==3?"GH_CONFIG_DIR":p.id==6?"GROK_HOME":null;
+            p.cliHome=profile??(key==null?null:Environment.GetEnvironmentVariable(key))??"";
+        }
+        if(Paused(source)){p.note=RateLimited;p.skipped=true;return;}
         try{
             if(!LocalData.LocalPath(path))throw new InvalidDataException();
             using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
@@ -1036,34 +1104,47 @@ internal static partial class Readers {
         catch(Exception){p.note="读取失败，请检查客户端版本及登录状态";}
         finally{if(p.note==RateLimited)Pause(source);}
     }
-    internal static async Task ReadAllCodex(Provider p,Detection d){
+    internal static async Task ReadAllCodex(Provider p,Detection d,Action<Provider> progress=null){
         await ReadCodex(p,d);
-        await ReadExtras(p,d.Codex,"app-server --listen stdio://",OpenAI);
+        await ReadExtras(p,d.Codex,"app-server --listen stdio://",OpenAI,progress);
     }
-    static async Task ReadExtras(Provider p,string tool,string args,Action<Provider,string> parse){
-        if(tool==null||!p.independent||p.note==RateLimited)return;
-        // Extra logins have their own official profile. Never switch the active CLI.
-        try{
-            var seen=new HashSet<string>{p.accountKey,p.alternate?.accountKey??""};
-            foreach(var path in SignIn.ExtraHomes(p.id)){
-                var extra=new Provider(p.id,p.name,p.name,true){profileHome=path};
-                await Read(extra,tool,args,parse,ConfigFolder(path));
-                bool limited=extra.note==RateLimited;
-                if(extra.accountKey!=""&&!seen.Add(extra.accountKey)){
-                    // Keep a removable record for a duplicate login without duplicating its quota.
-                    var same=p.Accounts().FirstOrDefault(q=>q.accountKey==extra.accountKey);
-                    if(same!=null&&!same.HasValue()&&extra.HasValue()){
-                        same.rows=extra.rows.ToList();same.plan=extra.plan;same.note=extra.note;
-                        same.updatedAt=Now;
-                    }
-                    extra.rows.Clear();extra.balances.Clear();extra.accountKey="";
-                    extra.note="重复登录";
-                }
-                extra.OrderWindows();extra.updatedAt=Now;
-                p.extraAccounts.Add(extra);
-                if(limited)break;
+    static Task ReadExtras(Provider p,string tool,string args,Action<Provider,string> parse,Action<Provider> progress){
+        if(tool==null||!p.independent)return Task.CompletedTask;
+        return ReadProfiles(p,SignIn.ExtraHomes(p.id),extra=>Read(extra,tool,args,parse,ConfigFolder(extra.profileHome)),progress);
+    }
+    // Enumerate the current set, including during cooldown. Never resurrect
+    // detached profiles from the previous round or query one just to label it.
+    internal static async Task ReadProfiles(Provider p,string[] homes,Func<Provider,Task> read,Action<Provider> progress=null){
+        p.profilesListed=true;
+        if(homes.Length==0)return;
+        bool limited=p.note==RateLimited||p.alternate?.note==RateLimited;
+        p.OrderWindows();p.updatedAt=Now;
+        foreach(var home in homes)p.extraAccounts.Add(new Provider(p.id,p.name,p.name,true,"正在查询…"){
+            profileHome=home,pending=true,skipped=true});
+        for(int i=0;i<homes.Length;i++){
+            var placeholder=p.extraAccounts[i];
+            if(limited){
+                placeholder.note=RateLimited;placeholder.pending=false;
+                continue;
             }
-        }catch(IOException){}catch(UnauthorizedAccessException){}
+            if(progress!=null){
+                var preview=p.AccountSnapshot();
+                preview.pending=true;preview.partial=true;
+                progress(preview);
+            }
+            var extra=new Provider(p.id,p.name,p.name,true){profileHome=homes[i]};
+            try{await read(extra);}
+            catch(IOException){extra.note="无法确认账号目录";}
+            catch(UnauthorizedAccessException){extra.note="无法确认账号目录";}
+            limited=extra.note==RateLimited;
+            if(extra.accountKey!=""&&p.Accounts().Any(q=>q.HasValue()&&q.accountKey==extra.accountKey)){
+                // Keep a removable record without transferring data to a different profile.
+                extra.rows.Clear();extra.balances.Clear();extra.credits="";extra.accountKey="";
+                extra.note="重复登录";
+            }
+            extra.OrderWindows();extra.updatedAt=Now;
+            p.extraAccounts[i]=extra;
+        }
     }
     internal static async Task ReadCodex(Provider p,Detection d){
         if(d.Codex==null)return;
@@ -1083,7 +1164,8 @@ internal static partial class Readers {
             await Task.WhenAll(current,Read(other,d.Codex,args,OpenAI));
             other.OrderWindows();
             if((other.accountKey==""||other.accountKey!=p.accountKey||!p.HasValue())&&
-                (other.account!=""||other.HasValue()||other.otherAccounts.Count>0))p.alternate=other;
+                (other.account!=""||other.HasValue()||other.otherAccounts.Count>0||other.note==RateLimited||
+                other.note==QueryFailure||other.note.Contains("超时")))p.alternate=other;
         }else await current;
     }
     internal static int GoogleRetryDelay(string reason,long elapsed){
@@ -1115,10 +1197,10 @@ internal static partial class Readers {
         p.updatedAt=Now;
         return p;
     }
-    internal static async Task ReadClaude(Provider p,Detection d){
+    internal static async Task ReadClaude(Provider p,Detection d,Action<Provider> progress=null){
         const string control="-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --tools \"\" --disable-slash-commands --setting-sources \"\"";
         await Read(p,d.ClaudeCli,control,ClaudeUsage);
-        await ReadExtras(p,d.ClaudeCli,control,ClaudeUsage);
+        await ReadExtras(p,d.ClaudeCli,control,ClaudeUsage,progress);
     }
     static Dictionary<int,Provider> Sources(Detection d){
         // IDs 4 (Cursor) and 5 (Gemini) are retired. IDs are stable across installs, never array positions.
@@ -1135,19 +1217,19 @@ internal static partial class Readers {
     }
     internal static async Task<Provider> SingleAccountSource(int id){
         var d=new Detection();
-        return await ReadSource(Sources(d)[id],d);
+        return (await ReadSource(Sources(d)[id],d)).WithAvailableAccount();
     }
-    static async Task<Provider> ReadSource(Provider p,Detection d){
+    static async Task<Provider> ReadSource(Provider p,Detection d,Action<Provider> progress=null){
         switch(p.id){
-            case 0:await ReadAllCodex(p,d);break;
-            case 2:await ReadClaude(p,d);break;
+            case 0:await ReadAllCodex(p,d,progress);break;
+            case 2:await ReadClaude(p,d,progress);break;
             case 3:await Read(p,d.Gh,"api --hostname github.com /copilot_internal/user",Github);break;
             case 6:await Read(p,d.Grok,"usage --json",GrokUsage);break;
             case 7:await QueryDeepSeek(p);break;
             case 8:case 9:case 10:await QueryPlan(p,d);break;
             default:throw new ArgumentOutOfRangeException();
         }
-        p=p.WithAvailableAccount();p.OrderWindows();p.updatedAt=Now;return p;
+        p.OrderWindows();if(p.updatedAt==0)p.updatedAt=Now;return p;
     }
     public static async Task<Provider[]> Collect(IProgress<Provider[]> progress=null,GoogleFlight flight=null) {
         var d=new Detection();
@@ -1155,12 +1237,19 @@ internal static partial class Readers {
         var all=Sources(d);
         // Expose only finished providers to the UI. Do not share rows still being mutated.
         var preview=all.Values.Select(p=>new Provider(p.id,p.name,p.via,p.detected,p.note==""?"正在查询…":p.note,p.action){pending=true}).ToDictionary(p=>p.id);
-        var tasks=all.Values.ToDictionary(p=>p.id,
-            p=>p.id==1?google:Task.Run(()=>ReadSource(p,d)));
         if(d.Agy!=null){
             preview[1].starting=true;
             progress?.Report(preview.OrderBy(k=>k.Key).Select(k=>k.Value).ToArray());
         }
+        void Publish(Provider account){
+            lock(preview){
+                preview[account.id]=account;
+                progress?.Report(preview.OrderBy(k=>k.Key).Select(k=>k.Value).ToArray());
+            }
+        }
+        Action<Provider> publish=progress==null?null:(Action<Provider>)Publish;
+        var tasks=all.Values.ToDictionary(p=>p.id,
+            p=>p.id==1?google:Task.Run(()=>ReadSource(p,d,publish)));
         while(tasks.Count>0){
             await Task.WhenAny(tasks.Values);
             bool changed=false;
@@ -1169,10 +1258,12 @@ internal static partial class Readers {
                 try{
                     all[id]=p=await tasks[id];
                 }catch{p.rows.Clear();p.balances.Clear();p.note="查询失败";}
-                preview[id]=p;tasks.Remove(id);
+                lock(preview)preview[id]=p;
+                tasks.Remove(id);
                 changed|=p.HasValue();
             }
-            if(tasks.Count>0&&(changed||(tasks.Count==1&&tasks.ContainsKey(1))))progress?.Report(preview.OrderBy(k=>k.Key).Select(k=>k.Value).ToArray());
+            if(tasks.Count>0&&(changed||(tasks.Count==1&&tasks.ContainsKey(1))))
+                lock(preview)progress?.Report(preview.OrderBy(k=>k.Key).Select(k=>k.Value).ToArray());
         }
         return all.OrderBy(k=>k.Key).Select(k=>k.Value).ToArray();
     }

@@ -9,6 +9,14 @@ internal static class SignInTests {
         if(!ok)throw new InvalidOperationException(operation);
     }
     public static void Main(){
+        Check(Locale.Resolve("zh-CN")=="zh-Hans"&&Locale.Resolve("zh-HK")=="zh-Hant"&&
+            Locale.Resolve("zh-TW")=="zh-Hant"&&Locale.Resolve("ja-JP")=="ja"&&
+            Locale.Resolve("ko-KR")=="ko"&&Locale.Resolve("es-ES")=="en","language fallback");
+        foreach(var code in new[]{"zh-Hant","en","ja","ko"}){
+            Check(Locale.Use(code)&&Locale.Code==code&&Locale.T("AI 额度")!="AI 额度","language change");
+            Check(!Locale.Use("../")&&Locale.Code==code,"invalid preference ignored");
+        }
+        Check(Locale.Use("auto")&&Locale.Code==Locale.SystemCode,"restore system language");
         // No login process starts in this test, even if a real CLI is installed.
         Check(!SignIn.Busy&&SignIn.Label(0)=="添加账号","initial action");
         foreach(int id in new[]{0,2}){
@@ -68,6 +76,16 @@ internal static class SignInTests {
             LocalData.Prepare(root);
             SignIn.RecordCompletion(Create("not-a-profile"),0);
             var failed=Create(Guid.NewGuid().ToString("N"));
+            var first=SignIn.Begin();
+            Check(SignIn.Busy&&SignIn.Begin()==null,"overlapping sign-in");
+            first.Cancel();
+            var next=SignIn.Begin();
+            first.Finish("已登录",failed);
+            Check(first.Result.Result=="已取消登录"&&next!=null&&SignIn.Busy&&!File.Exists(Path.Combine(failed,".ready")),"cancel and ignore late completion");
+            next.Cancel();
+            var expired=SignIn.Begin(40);
+            Check(expired.Result.Wait(3000)&&expired.Result.Result=="登录超时"&&!SignIn.Busy,"sign-in deadline");
+            expired.Finish("已登录",failed);
             SignIn.RecordCompletion(failed,1);
             Check(!File.Exists(Path.Combine(failed,".ready")),"cancelled sign-in");
             var malformed=Create(Guid.NewGuid().ToString("N"));
@@ -90,6 +108,13 @@ internal static class SignInTests {
             p=Source("one",33);p.extraAccounts.Add(Source("three",22));p.extraAccounts.Add(Source("two",78));
             choices=new AccountChoices(root);choices.Apply(p);
             Check(p.Display().Primary().left==78,"reordered after restart");
+            var damaged=Path.Combine(root,"display-2.dat");
+            File.WriteAllBytes(damaged,new byte[]{1,2,3});
+            choices=new AccountChoices(root);
+            var other=new Provider(2,"Claude","",true);
+            choices.Apply(p);choices.Apply(other);
+            Check(choices.LoadFailed&&other.unavailable&&p.Display().Primary().left==78,"one bad preference must not change the other account");
+            Check(choices.Select(other,"auto")&&!choices.LoadFailed&&!other.unavailable,"repair single preference");
             p.extraAccounts.RemoveAt(1);choices.Apply(p);
             Check(p.unavailable&&p.Display()==p,"explicit fallback");
             Check(choices.Select(p,"auto")&&!p.pinned,"follow current");
@@ -97,7 +122,7 @@ internal static class SignInTests {
             for(int i=0;i<5;i++)SignIn.RecordCompletion(Create(Guid.NewGuid().ToString("N")),0);
             Check(SignIn.CompletedHomes(root).Length==4,"profile cap");
         }finally{
-            foreach(string name in new[]{"display-0.dat","account-salt.dat"})File.Delete(Path.Combine(root,name));
+            foreach(string name in new[]{"display-0.dat","display-2.dat","account-salt.dat"})File.Delete(Path.Combine(root,name));
             foreach(var path in folders){File.Delete(Path.Combine(path,".detached"));File.Delete(Path.Combine(path,".ready"));Directory.Delete(path);}
             if(Directory.Exists(root))Directory.Delete(root);
         }

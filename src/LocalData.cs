@@ -125,33 +125,66 @@ internal static class LocalData {
         Validate(path);return File.Exists(path);
     }
     internal static string ReadPlanKey(string folder,string name)=>ReadPlanKey(folder,name,out _);
+    static bool ValidPlanKey(string key)=>key!=null&&key.Length>=8&&key.Length<=4096&&!Array.Exists(key.ToCharArray(),c=>c<33||c>126);
     internal static string ReadPlanKey(string folder,string name,out string tag){
         tag="";
         CheckName(name);
         var file=Path.Combine(folder,name+".dat");
         Validate(file);
-        if(!File.Exists(file))return null;
-        if(new FileInfo(file).Length>16384)throw new InvalidDataException();
-        var bytes=File.ReadAllBytes(file);
+        byte[] bytes;
+        try{
+            using(var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                if(input.Length<1||input.Length>16384)throw new InvalidDataException();
+                using(var reader=new BinaryReader(input))bytes=reader.ReadBytes((int)input.Length);
+            }
+        }catch(FileNotFoundException){return null;}
+        catch(DirectoryNotFoundException){return null;}
         var key=Decode(name,bytes);
+        if(!ValidPlanKey(key))throw new InvalidDataException();
         using(var hash=SHA256.Create())tag=Convert.ToBase64String(hash.ComputeHash(bytes));
         return key;
     }
     static readonly object keyGate=new object();
+    internal sealed class PlanKeyProblem:Exception {
+        internal readonly Readers.PlanRoute Route;
+        internal readonly int Slot;
+        internal readonly bool Damaged;
+        internal string Label=>Route.Label+" · "+PlanLabel(Slot);
+        internal PlanKeyProblem(Readers.PlanRoute route,int slot,bool damaged):base("无法验证本机授权"){
+            Route=route;Slot=slot;Damaged=damaged;
+        }
+    }
+    static bool DamagedKey(Exception e)=>e is CryptographicException||e is InvalidDataException;
+    internal static bool DisconnectDamaged(string folder,PlanKeyProblem problem){
+        if(!problem.Damaged)return false;
+        string name=PlanVariable(problem.Route.Variable,problem.Slot);
+        lock(keyGate){
+            // A restored or externally replaced valid key must never be removed
+            // using a confirmation for an earlier unreadable credential.
+            try{ReadPlanKey(folder,name);return false;}
+            catch(Exception e)when(DamagedKey(e)){SetPlanKey(folder,name,null);return true;}
+        }
+    }
     internal static void SetPlanKey(string folder,string name,string value,bool adding=false){
         CheckName(name);
         lock(keyGate){
-        if(value==null){
-            var path=Path.Combine(folder,name+".dat");
-            Validate(path);File.Delete(path);return;
-        }
-        if(value.Length<8||value.Length>4096||Array.Exists(value.ToCharArray(),c=>c<33||c>126))throw new ArgumentException();
-        if(adding&&File.Exists(Path.Combine(folder,name+".dat")))throw new InvalidOperationException();
-        foreach(var other in PlanNames()){
-            if(other==name)continue;
-            if(Readers.RegionConflict(value,ReadPlanKey(folder,other)))throw new InvalidOperationException();
-        }
-        Write(folder,name,value,adding);
+            if(value==null){
+                var path=Path.Combine(folder,name+".dat");
+                Validate(path);File.Delete(path);return;
+            }
+            if(!ValidPlanKey(value))throw new ArgumentException();
+            if(adding&&File.Exists(Path.Combine(folder,name+".dat")))throw new InvalidOperationException();
+            foreach(var route in Readers.Routes)for(int slot=0;slot<PlanSlots;slot++){
+                var other=PlanVariable(route.Variable,slot);
+                if(other==name)continue;
+                string existing;
+                try{existing=ReadPlanKey(folder,other);}
+                catch(Exception e)when(DamagedKey(e)||e is IOException||e is UnauthorizedAccessException){
+                    throw new PlanKeyProblem(route,slot,DamagedKey(e));
+                }
+                if(Readers.RegionConflict(value,existing))throw new InvalidOperationException();
+            }
+            Write(folder,name,value,adding);
         }
     }
     // Never propagate the app's authorization to web content, CLI tools or child browsers.

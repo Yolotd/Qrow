@@ -19,15 +19,23 @@ internal sealed class PlanDialog:Form {
         }
     }
     readonly PasswordBox secret=new PasswordBox{UseSystemPasswordChar=true,MaxLength=4096,BorderStyle=BorderStyle.None,AutoCompleteMode=AutoCompleteMode.None};
-    readonly OptionButton forget=new OptionButton("断开授权"),save=new OptionButton("保存授权");
-    readonly OptionButton cancel=new OptionButton("取消"){DialogResult=DialogResult.Cancel};
+    readonly OptionButton forget=new OptionButton(Locale.T("断开授权")),save=new OptionButton(Locale.T("保存授权"));
+    readonly OptionButton cancel=new OptionButton(Locale.T("取消")){DialogResult=DialogResult.Cancel};
     readonly OptionButton[] regions;
     readonly OptionButton[] accounts=new OptionButton[LocalData.PlanSlots];
     readonly bool[] linked=new bool[LocalData.PlanSlots];
     readonly bool night;
     readonly string platform;
     readonly Bitmap logo;
+    const int logicalHeight=350;
+    readonly int logicalWidth,accountPitch;
+    int RightEdge=>logicalWidth-22;
+    int ContentWidth=>logicalWidth-44;
+    static string SlotName(int index)=>index==0?Locale.T("主账号"):string.Format(Locale.T("账号 {0}"),index+1);
+    static string ProblemName(LocalData.PlanKeyProblem problem)=>Locale.T(problem.Route.Label)+" · "+SlotName(problem.Slot);
     int selected,slot;
+    LocalData.PlanKeyProblem repair;
+    bool authorizationChanged;
     string error="";
     Color Ink=>night?Color.FromArgb(240,245,255):Color.FromArgb(23,41,67);
     Color Sub=>night?Color.FromArgb(197,214,235):Color.FromArgb(66,87,112);
@@ -40,10 +48,10 @@ internal sealed class PlanDialog:Form {
         path.AddArc(x+w-d,y+h-d,d,d,0,90);path.AddArc(x,y+h-d,d,d,90,90);
         path.CloseFigure();return path;
     }
-    static void PaintText(Graphics g,string text,Color color,int size,float x,float y,float width,float height,bool bold=false,bool center=false){
+    static void PaintText(Graphics g,string text,Color color,int size,float x,float y,float width,float height,bool bold=false,bool center=false,bool right=false){
         using(var brush=new SolidBrush(color))
         using(var font=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
-        using(var format=new StringFormat{Alignment=center?StringAlignment.Center:StringAlignment.Near,LineAlignment=StringAlignment.Center,Trimming=StringTrimming.EllipsisCharacter})
+        using(var format=new StringFormat{Alignment=right?StringAlignment.Far:center?StringAlignment.Center:StringAlignment.Near,LineAlignment=StringAlignment.Center,Trimming=StringTrimming.EllipsisCharacter})
             g.DrawString(text,font,brush,new RectangleF(x,y,width,height),format);
     }
     sealed class OptionButton:Button {
@@ -79,37 +87,43 @@ internal sealed class PlanDialog:Form {
         night=dark;
         routes=Readers.Routes.Where(r=>r.Id==provider).ToArray();
         if(routes.Length!=(provider==7?1:2))throw new ArgumentException();
-        platform=new[]{"DeepSeek","Kimi Code","智谱 ZCode","MiniMax"}[provider-7];
+        platform=Locale.T(new[]{"DeepSeek","Kimi Code","智谱 ZCode","MiniMax"}[provider-7]);
         var asset=new[]{"deepseek-color","kimi-color","zhipu-color","minimax-color"}[provider-7];
         using(var stream=Host.Resource(asset+".png"))using(var bitmap=new Bitmap(stream))logo=new Bitmap(bitmap);
         SuspendLayout();
         Font=new Font("Microsoft YaHei UI",10);
         AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
-        Text="Qrow · 本机授权";StartPosition=FormStartPosition.CenterParent;
-        ClientSize=new Size(410,334);BackColor=Field;
+        Text="Qrow · "+Locale.T("本机授权");StartPosition=FormStartPosition.CenterParent;
+        // Reserve space for all five accounts, even when only one is connected.
+        using(var font=new Font("Microsoft YaHei UI",13,FontStyle.Bold,GraphicsUnit.Pixel)){
+            var labels=Enumerable.Range(0,accounts.Length).Select(SlotName).Concat(new[]{Locale.T("当前账号"),Locale.T("新账号"),Locale.T("＋ 添加")});
+            accountPitch=Math.Max(74,labels.Max(label=>TextRenderer.MeasureText(label,font).Width)+12);
+        }
+        logicalWidth=40+accounts.Length*accountPitch;
+        ClientSize=new Size(logicalWidth,logicalHeight);BackColor=Field;
         FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;MaximizeBox=false;MinimizeBox=false;
-        regions=routes.Select(r=>new OptionButton(r.Label)).ToArray();
+        regions=routes.Select(r=>new OptionButton(Locale.T(r.Label))).ToArray();
         if(regions.Length>1)for(int i=0;i<regions.Length;i++){
-            int index=i;Add(regions[i],22+i*186,65,180,34);
+            int index=i,pitch=(ContentWidth+6)/2;Add(regions[i],22+i*pitch,65,pitch-6,34);
             regions[i].Click+=(s,e)=>{if(selected!=index)SelectRegion(index);};
         }
         for(int i=0;i<accounts.Length;i++){
             int index=i;
-            accounts[i]=new OptionButton(LocalData.PlanLabel(i));
-            Add(accounts[i],22+i*74,131,69,34);
+            accounts[i]=new OptionButton(SlotName(i));
+            Add(accounts[i],22+i*accountPitch,131,accountPitch-5,34);
             accounts[i].Click+=(s,e)=>{if(slot!=index)SelectAccount(index);};
         }
-        secret.AccessibleName=provider==7?"DeepSeek API 密钥":"套餐查询密钥";
+        secret.AccessibleName=provider==7?Locale.T("DeepSeek API 密钥"):Locale.T("套餐查询密钥");
         secret.BackColor=Field;secret.ForeColor=Ink;
-        Add(secret,35,213,340,25);
+        Add(secret,35,213,ContentWidth-26,25);
         secret.GotFocus+=(s,e)=>Invalidate();secret.LostFocus+=(s,e)=>Invalidate();
         secret.TextChanged+=(s,e)=>{save.Enabled=!linked[slot]&&secret.TextLength>0;if(error!=""){error="";Invalidate();}};
-        Add(forget,22,277,95,36);
-        Add(cancel,203,277,76,36);Add(save,287,277,101,36);
+        Add(forget,22,logicalHeight-57,106,36);
+        Add(cancel,RightEdge-201,logicalHeight-57,92,36);Add(save,RightEdge-101,logicalHeight-57,101,36);
         CancelButton=cancel;AcceptButton=save;
         save.Click+=(s,e)=>Change(false);forget.Click+=(s,e)=>Change(true);
         SelectRegion(0);
-        FormClosing+=(s,e)=>secret.Clear();
+        FormClosing+=(s,e)=>{secret.Clear();if(authorizationChanged)DialogResult=DialogResult.OK;};
         Shown+=(s,e)=>{
             Backdrop.Apply(this,night);
             if(linked[slot])accounts[slot].Focus();else secret.Focus();
@@ -124,7 +138,7 @@ internal sealed class PlanDialog:Form {
             linked[i]=i==0;
 #else
             try{linked[i]=LocalData.HasPlanKey(LocalData.Folder,Selected.Variable,i);}
-            catch{Error("无法读取本机授权目录。");Array.Clear(linked,0,linked.Length);break;}
+            catch{Error(Locale.T("无法读取本机授权目录。"));Array.Clear(linked,0,linked.Length);break;}
 #endif
         }
         int free=Array.IndexOf(linked,false),first=Array.IndexOf(linked,true);
@@ -133,9 +147,10 @@ internal sealed class PlanDialog:Form {
             var button=accounts[i];
             if(pass==0)button.Visible=false;
             if(pass==0?!linked[i]:i!=free)continue;
-            button.Text=linked[i]?(count==1&&i==0?"当前账号":LocalData.PlanLabel(i)):first<0?"新账号":"＋ 添加";
-            button.AccessibleName=linked[i]?Selected.Label+" "+button.Text:"添加 "+Selected.Label+" "+LocalData.PlanLabel(i);
-            button.Left=(int)Math.Round(next*ClientSize.Width/410f);next+=74;
+            button.Text=linked[i]?(count==1&&i==0?Locale.T("当前账号"):SlotName(i)):first<0?Locale.T("新账号"):Locale.T("＋ 添加");
+            var region=Locale.T(Selected.Label);
+            button.AccessibleName=linked[i]?region+" "+button.Text:string.Format(Locale.T("添加 {0} {1}"),region,SlotName(i));
+            button.Left=(int)Math.Round(next*ClientSize.Width/(double)logicalWidth);next+=accountPitch;
             button.Visible=true;
         }
         SelectAccount(first<0?0:first);
@@ -146,40 +161,71 @@ internal sealed class PlanDialog:Form {
         forget.Visible=forget.Enabled=linked[slot];
         secret.Visible=secret.Enabled=!linked[slot];
         save.Visible=!linked[slot];
-        cancel.Left=(int)Math.Round((linked[slot]?312:203)*ClientSize.Width/410f);
-        cancel.Text=cancel.AccessibleName=linked[slot]?"完成":"取消";
+        cancel.Left=(int)Math.Round((RightEdge-(linked[slot]?92:201))*ClientSize.Width/(double)logicalWidth);
+        cancel.Text=cancel.AccessibleName=linked[slot]?Locale.T("完成"):Locale.T("取消");
         if(Visible&&!linked[slot])secret.Focus();
         Invalidate();
     }
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.InterpolationMode=InterpolationMode.HighQualityBicubic;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-        g.ScaleTransform(ClientSize.Width/410f,ClientSize.Height/334f);
+        g.ScaleTransform(ClientSize.Width/(float)logicalWidth,ClientSize.Height/(float)logicalHeight);
         g.DrawImage(logo,22,17,23,23);
         PaintText(g,platform,Ink,16,54,12,222,33,true);
-        PaintText(g,"本机授权",Sub,13,330,12,66,33);
-        using(var pen=new Pen(night?Color.FromArgb(75,93,114):Color.FromArgb(203,216,232)))g.DrawLine(pen,22,54,388,54);
-        if(routes.Length==1)PaintText(g,"API 余额",Ink,14,22,65,360,34,true);
-        PaintText(g,"查询地址   "+Address,Sub,12,22,102,366,25);
-        PaintText(g,secret.AccessibleName,Ink,13,22,174,255,26,true);
-        PaintText(g,forget.Enabled?"已授权":"未授权",Sub,12,349,174,58,26);
-        using(var path=Round(22,203,366,40,10))
+        PaintText(g,Locale.T("本机授权"),Sub,13,RightEdge-140,12,140,33,right:true);
+        using(var pen=new Pen(night?Color.FromArgb(75,93,114):Color.FromArgb(203,216,232)))g.DrawLine(pen,22,54,RightEdge,54);
+        if(routes.Length==1)PaintText(g,Locale.T("API 余额"),Ink,14,22,65,ContentWidth,34,true);
+        PaintText(g,Locale.T("查询地址")+"   "+Address,Sub,12,22,102,ContentWidth,25);
+        PaintText(g,secret.AccessibleName,Ink,13,22,174,ContentWidth-124,26,true);
+        PaintText(g,repair!=null?Locale.T("需检查"):forget.Enabled?Locale.T("已授权"):Locale.T("未授权"),Sub,12,RightEdge-124,174,124,26,right:true);
+        using(var path=Round(22,203,ContentWidth,40,10))
         using(var brush=new SolidBrush(Field))
         using(var pen=new Pen(secret.Focused?Color.DodgerBlue:Color.FromArgb(175,190,209),secret.Focused?1.6f:1)){
             g.FillPath(brush,path);g.DrawPath(pen,path);
         }
-        if(linked[slot])PaintText(g,"密钥已保存在本机",Sub,13,35,203,332,40);
-        if(error!="")PaintText(g,error,night?Color.LightSalmon:Color.Firebrick,12,22,245,366,28);
+        if(linked[slot])PaintText(g,repair==null?Locale.T("密钥已保存在本机"):ProblemName(repair)+" · "+Locale.T("无法解密"),Sub,13,35,203,ContentWidth-26,40);
+        if(error!="")PaintText(g,error,night?Color.LightSalmon:Color.Firebrick,12,22,245,ContentWidth,44);
     }
     protected override void OnMouseDown(MouseEventArgs e){
         base.OnMouseDown(e);
         if(e.Button!=MouseButtons.Left)return;
-        float y=e.Y*334f/ClientSize.Height;
+        float y=e.Y*logicalHeight/(float)ClientSize.Height;
         if(y>=203&&y<=243&&secret.Enabled)secret.Focus();
         if(y<54){Capture=false;var msg=Message.Create(Handle,0xa1,new IntPtr(2),IntPtr.Zero);DefWndProc(ref msg);}
     }
     protected override void Dispose(bool disposing){if(disposing){logo?.Dispose();if(regions?.Length==1)regions[0].Dispose();}base.Dispose(disposing);}
     void Error(string text){error=text;Invalidate();}
+    bool Locate(LocalData.PlanKeyProblem problem){
+        int index=Array.IndexOf(routes,problem.Route);
+        if(index<0||!problem.Damaged)return false;
+        SelectRegion(index);
+        if(!linked[problem.Slot])return false;
+        SelectAccount(problem.Slot);
+        repair=problem;
+        // Restrict this confirmation to the exact credential that failed.
+        foreach(var button in regions)button.Enabled=button==regions[index];
+        foreach(var button in accounts)button.Enabled=button==accounts[slot];
+        cancel.Text=cancel.AccessibleName=Locale.T("取消");
+        Error(Locale.T("断开后，可在本机重新授权。"));
+        return true;
+    }
+    void OfferRepair(LocalData.PlanKeyProblem problem){
+        var label=ProblemName(problem);
+        Error(string.Format(Locale.T("{0} 无法验证，未保存。"),label));
+        if(!problem.Damaged){
+            MessageBox.Show(this,string.Format(Locale.T("{0} 暂时无法读取，请检查文件权限或稍后重试。"),label),Locale.T("授权未保存"));
+            return;
+        }
+        string text=string.Format(Locale.T("{0} 无法解密，暂时不能检查密钥是否重复。\n\n前往查看这项授权？"),label);
+        if(MessageBox.Show(this,text,Locale.T("授权未保存"),MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+        using(var dialog=new PlanDialog(problem.Route.Id,night)){
+            if(!dialog.Locate(problem)){Error(Locale.T("授权状态已变化，请重试。"));return;}
+            if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+        }
+        authorizationChanged=true;
+        if(Selected==problem.Route)SelectRegion(selected);
+        Error(string.Format(Locale.T("{0} 已断开，请重新保存授权。"),label));
+    }
 #if QUOTA_DIAGNOSTICS
     internal void CheckControls(){
         if(!secret.UseSystemPasswordChar||secret.Text.Length!=0||save.Enabled)throw new Exception("Initial credential controls");
@@ -194,18 +240,25 @@ internal sealed class PlanDialog:Form {
         SelectAccount(1);secret.Text="second-synthetic-value";
         SelectRegion(1);
         if(first==Address||secret.TextLength!=0||save.Enabled)throw new Exception("Region selection");
+        if(!Locate(new LocalData.PlanKeyProblem(routes[0],0,true))||slot!=0||selected!=0||
+            secret.Enabled||!forget.Enabled||accounts[1].Enabled||regions[1].Enabled)throw new Exception("Repair targeting");
     }
 #endif
     void Change(bool remove){
         if(Host.Check)return;
         if(remove!=linked[slot])return;
-        if(remove&&MessageBox.Show(this,"断开 "+Selected.Label+" · "+accounts[slot].Text+" 的本机授权？","断开授权",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+        string label=repair!=null?ProblemName(repair):Locale.T(Selected.Label)+" · "+accounts[slot].Text;
+        if(remove&&MessageBox.Show(this,string.Format(Locale.T("断开 {0} 的本机授权？"),label),Locale.T("断开授权"),MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         try{
-            LocalData.SetPlanKey(LocalData.Folder,LocalData.PlanVariable(Selected.Variable,slot),remove?null:secret.Text.Trim(),adding:!remove);
+            if(repair!=null){
+                if(!remove||!LocalData.DisconnectDamaged(LocalData.Folder,repair)){Error(Locale.T("此授权已变化，未断开。"));return;}
+            }else LocalData.SetPlanKey(LocalData.Folder,LocalData.PlanVariable(Selected.Variable,slot),remove?null:secret.Text.Trim(),adding:!remove);
             DialogResult=DialogResult.OK;
-        }catch(ArgumentException){Error("请检查密钥长度和格式。");}
-        catch(InvalidOperationException){Error("此账号或密钥已存在，未覆盖原授权。");}
-        catch{Error("无法更新授权，请检查本机用户目录及加密权限。");}
+        }catch(LocalData.PlanKeyProblem problem){
+            OfferRepair(problem);
+        }catch(ArgumentException){Error(Locale.T("请检查密钥长度和格式。"));}
+        catch(InvalidOperationException){Error(Locale.T("此账号或密钥已存在，未覆盖原授权。"));}
+        catch{Error(Locale.T("无法更新授权，请检查本机用户目录及加密权限。"));}
     }
 }
 }

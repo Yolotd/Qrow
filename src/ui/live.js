@@ -18,7 +18,8 @@ export function primary(p){
 }
 export const stamp=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 export const expired=(r,now)=>r.reset!=null&&r.reset<=now
-export const amount=(r,used,now)=>r.pending||expired(r,now)||!Number.isFinite(r.left)||r.left<0||r.left>100?null:Math.round(used?100-r.left:r.left)
+export const amount=(r,used,now)=>r.pending||expired(r,now)||!Number.isFinite(r.left)||r.left<0||r.left>100?null:(used?100-r.left:r.left)
+export const percent=value=>value>0&&value<1?'<1':value>99&&value<100?'>99':String(Math.round(value))
 export function timing(t,now){
  if(t==null)return '未提供重置时间'
  const mins=Math.ceil((t-now)/60)

@@ -30,8 +30,63 @@ internal static class SignIn {
             default:throw new ArgumentOutOfRangeException(nameof(id));
         }
     }
-    static int pending;
-    internal static volatile bool Completed;
+    static readonly object gate=new object();
+    static Attempt active;
+    internal static bool Busy {get{lock(gate)return active!=null;}}
+    internal static Attempt Begin(int timeoutMs=300000){
+        lock(gate){
+            if(active!=null)return null;
+            return active=new Attempt(timeoutMs);
+        }
+    }
+    // Only the current attempt can launch a login or publish a ready marker.
+    // A cancelled CLI finishing later must never release its successor's slot.
+    internal sealed class Attempt {
+        readonly TaskCompletionSource<string> result=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        readonly Timer timer;
+        Process child;
+        internal Attempt(int timeoutMs){
+            timer=new Timer(_=>Cancel("登录超时"),null,timeoutMs,Timeout.Infinite);
+        }
+        internal Task<string> Result=>result.Task;
+        internal void Cancel(string reason="已取消登录"){
+            lock(gate){
+                if(active!=this)return;
+                try{if(child!=null&&!child.HasExited)child.Kill();}catch{}
+                Finish(reason);
+            }
+        }
+        internal void Finish(string message,string folder=null){
+            lock(gate){
+                if(active!=this)return;
+                if(folder!=null)try{RecordCompletion(folder,0);}catch{message="无法保存登录状态";}
+                timer.Dispose();active=null;
+                result.TrySetResult(message);
+            }
+        }
+        internal void Run(int id){
+            try{
+                if(!Result.IsCompleted)Finish(Open(id,this));
+            }catch{Cancel("无法启动登录");}
+        }
+        internal string Login(string binary,string folder,int id){
+            var command=Command(binary,folder,false,id);
+            lock(gate){
+                if(active!=this)return "已取消登录";
+                child=Process.Start(command);
+            }
+            using(child){
+                if(command.RedirectStandardInput)child.StandardInput.Close();
+                if(!child.WaitForExit(300000)){Cancel("登录超时");return "登录超时";}
+                if(child.ExitCode!=0||Result.IsCompleted)return "登录未完成";
+                if(id==6)return "已登录";
+                CheckDirectory(folder);
+                if(!ConfirmProfile(binary,folder,id,true))return "登录未完成";
+                Finish("已登录",folder);
+                return "已登录";
+            }
+        }
+    }
     internal static bool Detach(Provider p)=>p.independent&&p.removable&&Detach(Root(p.id),p.profileHome);
     internal static bool Detach(string root,string home){
         if(!CompletedHomes(root).Contains(home,StringComparer.OrdinalIgnoreCase))return false;
@@ -42,7 +97,7 @@ internal static class SignIn {
         File.Move(marker,removed);
         return true;
     }
-    internal static bool Busy=>Volatile.Read(ref pending)!=0;
+
 
     internal static string UsagePage(int id){
         switch(id){
@@ -195,26 +250,8 @@ internal static class SignIn {
         // Never inspect or copy the CLI's authentication files.
         using(File.Open(Path.Combine(folder,".ready"),FileMode.CreateNew,FileAccess.Write,FileShare.None)){}
     }
-    static void Observe(Process login,string folder,int id,string binary){
-        try{
-            using(login){
-                login.WaitForExit();
-                if(login.ExitCode!=0)return;
-                CheckDirectory(folder);
-                LocalData.Validate(binary);
-                using(var locked=new FileStream(binary,FileMode.Open,FileAccess.Read,FileShare.Read)){
-                    if(Publisher.Allowed(id,binary,LoginCommand(id))&&ConfirmProfile(binary,folder,id,true)){
-                        RecordCompletion(folder,login.ExitCode);
-                        Completed=true;
-                    }
-                }
-            }
-        }catch(Exception){} // No paths, account identifiers or login output in logs.
-        finally{Interlocked.Exchange(ref pending,0);}
-    }
-    // Grok's login replaces the CLI login. Offer it only after auth-required
-    // and a separate explicit confirmation; never launch it from polling.
-    static string OpenGrok(){
+    // Grok's login replaces the CLI login. Offer it only after explicit confirmation.
+    static string OpenGrok(Attempt attempt){
         var binary=new Detection().Grok;
         if(binary==null)return "未安装 Grok CLI";
         var home=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -224,30 +261,13 @@ internal static class SignIn {
             if(!Regex.IsMatch(Inspect(binary,home,6,"--help"),@"(?m)^\s+login\s+")||
                !Regex.IsMatch(Inspect(binary,home,6,"login --help"),@"(?m)^\s+--oauth(?:\s|$)"))
                 return "当前客户端不支持网页登录";
-            var login=Process.Start(Command(binary,home,false,6));
-            login.StandardInput.Close();
-            Task.Run(()=>{
-                try{
-                    using(login){
-                        if(!login.WaitForExit(300000)){try{login.Kill();}catch{}return;}
-                        Completed=login.ExitCode==0;
-                    }
-                }catch{}finally{Interlocked.Exchange(ref pending,0);}
-            });
+            return attempt.Login(binary,home,6);
         }
-        return "";
     }
-    internal static string Open(int id){
+    static string Open(int id,Attempt attempt){
         if(id!=6&&!Independent(id))return Guide(id)==""?"暂不支持添加账号":"请查看官方登录指引";
-        if(Interlocked.CompareExchange(ref pending,1,0)!=0)return "登录进行中";
-        Completed=false;
-        bool started=false;
         try{
-            if(id==6){
-                string result=OpenGrok();
-                started=result=="";
-                return result;
-            }
+            if(id==6)return OpenGrok(attempt);
             var detected=new Detection();
             var binary=id==0?detected.Codex:detected.ClaudeCli;
             if(String.IsNullOrEmpty(binary))return id==0?"未安装 Codex":"未安装 Claude Code";
@@ -266,15 +286,10 @@ internal static class SignIn {
                 if(!SupportsLogin(binary,folder,id))return "当前版本不支持添加账号";
                 if(!ConfirmProfile(binary,folder,id,false))return "无法确认独立账号目录";
                 CheckDirectory(folder);
-                var login=Process.Start(Command(binary,folder,false,id));
-                if(login.StartInfo.RedirectStandardInput)login.StandardInput.Close();
-                Task.Run(()=>Observe(login,folder,id,binary));
-                started=true;
-                return "";
+                return attempt.Login(binary,folder,id);
             }
         }catch(UnauthorizedAccessException){return "无法访问本机账号目录";}
-        catch(Exception){return "无法启动登录";}
-        finally{if(!started)Interlocked.Exchange(ref pending,0);}
+        catch(Exception){attempt.Cancel("无法启动登录");return "无法启动登录";}
     }
 }
 }

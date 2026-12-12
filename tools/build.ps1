@@ -1,7 +1,8 @@
 param([switch]$SkipUi,[switch]$SetupPreview,[switch]$StripProbe,[switch]$GlassProbe)
 $ErrorActionPreference='Stop'
-Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
-$dest='dist\Qrow'
+$root=Split-Path $PSScriptRoot -Parent
+Set-Location -LiteralPath $root
+$dest=Join-Path $root 'dist\Qrow'
 foreach($dir in 'build','build\checks',$dest){New-Item -ItemType Directory -Force -Path $dir | Out-Null}
 if(!(Test-Path 'build\webview.zip')){Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4370.26/microsoft.web.webview2.1.0.4370.26.nupkg' -OutFile 'build\webview.zip'}
 if((Get-FileHash 'build\webview.zip').Hash -ne '1C0DACAC84B70109B3FD42F90C53A0BA942ABC3A87590D7A4E0CCD86E4A06CF4'){throw 'WebView2 hash mismatch'}
@@ -29,7 +30,8 @@ Copy-Item 'SECURITY.md' $dest -Force
 if(Test-Path 'build\webview\LICENSE.txt'){Copy-Item 'build\webview\LICENSE.txt' "$dest\WebView2-LICENSE.txt" -Force}
 $assets=@('/resource:build\panel.html,panel.html')
 foreach($pic in Get-ChildItem src/assets -Filter *.png){$assets+="/resource:$($pic.FullName),$($pic.Name)"}
-$base=@('src/Version.cs','src/Updates.cs','src/SignIn.cs','src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs')
+$base=@('src/Version.cs','src/Updates.cs','src/SignIn.cs','src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs','src/Locale.cs')
+$base+=@('src/SetupText.cs','src/DialogText.cs')
 if($GlassProbe){
     $testDir="build\checks\glass"
     New-Item -ItemType Directory -Force -Path $testDir | Out-Null
@@ -51,7 +53,7 @@ dotnet $csc @common /target:exe "/out:build\UpdateTests.exe" @base tests/Updates
 if($LASTEXITCODE){throw 'Update tests build failed'}
 dotnet $csc @common /target:exe "/out:build\SignInTests.exe" @base tests/SignInTests.cs
 if($LASTEXITCODE){throw 'Sign-in tests build failed'}
-if(!(Test-Path src/Host.cs)){return}
+if(!(Test-Path src/Host.cs)){throw 'Missing application source'}
 dotnet $csc @common @wv @assets /target:winexe /win32icon:src/assets/app.ico "/out:$dest\Qrow.exe" @base src/Host.cs src/PlanDialog.cs
 if($LASTEXITCODE){throw 'App build failed'}
 dotnet $csc @common @wv @assets /define:QUOTA_DIAGNOSTICS /target:winexe /win32icon:src/assets/app.ico "/out:build\QuotaDiagnostics.exe" @base src/Host.cs src/PlanDialog.cs
@@ -62,7 +64,7 @@ if($LASTEXITCODE){throw 'Reader tests failed'}
 $files=@('Qrow.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','LICENSE.txt','providers.md','SECURITY.md')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zipPath=Join-Path $PWD 'dist\Qrow-win-x64.zip'
+$zipPath=Join-Path $root 'dist\Qrow-win-x64.zip'
 $stream=[IO.File]::Open($zipPath,[IO.FileMode]::Create)
 try{
  $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create)
@@ -70,6 +72,7 @@ try{
 }finally{$stream.Dispose()}
 dotnet $csc @common /target:winexe /win32icon:src/assets/app.ico /resource:src/assets/app.png,app.png "/out:dist\Qrow-Setup.exe" "/resource:$zipPath,payload.zip" @base src/Setup.cs
 if($LASTEXITCODE){throw 'Setup build failed'}
+& "$PSScriptRoot/verify-payload.ps1"
 dotnet $csc @common /target:exe /define:SETUP_UPDATE_TEST /resource:src/assets/app.png,app.png "/out:build\checks\UpdateInstallTests.exe" @base src/Setup.cs
 if($LASTEXITCODE){throw 'Update install test build failed'}
 if($SetupPreview){
@@ -79,7 +82,7 @@ if($SetupPreview){
     if($LASTEXITCODE){throw 'Setup rendering failed'}
 }
 Get-FileHash dist/Qrow-Setup.exe,dist/Qrow-win-x64.zip | ForEach-Object {"$($_.Hash)  $([IO.Path]::GetFileName($_.Path))"} | Set-Content dist/SHA256SUMS.txt -Encoding ascii
-$tester=[IO.File]::Open((Join-Path $PWD 'dist\Qrow-Tester.zip'),[IO.FileMode]::Create)
+$tester=[IO.File]::Open((Join-Path $root 'dist\Qrow-Tester.zip'),[IO.FileMode]::Create)
 try{
     $zip=[IO.Compression.ZipArchive]::new($tester,[IO.Compression.ZipArchiveMode]::Create)
     try{

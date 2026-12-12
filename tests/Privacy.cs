@@ -10,6 +10,27 @@ using System.Threading.Tasks;
 namespace Quota {
 class PrivacyTests {
     static void Assert(bool ok,string reason){if(!ok)throw new Exception(reason);}
+    sealed class Fragments:MemoryStream {
+        readonly int max;
+        internal Fragments(byte[] bytes,int max):base(bytes){this.max=max;}
+        public override Task<int> ReadAsync(byte[] buffer,int offset,int count,System.Threading.CancellationToken token){
+            Assert(count<=4096,"oversized read request");
+            return base.ReadAsync(buffer,offset,Math.Min(count,max),token);
+        }
+    }
+    static async Task ResponseChecks(){
+        const int limit=512*1024;
+        string text="{\"model_name\":\"通用\"}";
+        using(var stream=new Fragments(Encoding.UTF8.GetBytes("\ufeff"+text),1))
+            Assert(await Readers.ReadPlanResponse(stream)==text,"fragmented UTF-8");
+        using(var stream=new Fragments(new byte[limit],3071))
+            Assert((await Readers.ReadPlanResponse(stream)).Length==limit,"exact response cap");
+        using(var stream=new Fragments(Encoding.UTF8.GetBytes(new string('界',limit/3+1)),3071)){
+            try{await Readers.ReadPlanResponse(stream);throw new Exception("oversized response accepted");}
+            catch(InvalidDataException){Assert(stream.Position==limit+1,"read past rejection byte");}
+        }
+        Console.WriteLine("Chunked API response bounds PASS");
+    }
     static void AccountChecks(string folder,string marker){
         var routes=Readers.Routes;
         string Name(int route,int slot)=>LocalData.PlanVariable(routes[route].Variable,slot);
@@ -77,6 +98,35 @@ class PrivacyTests {
             LocalData.SetPlanKey(folder,Name(6,0),null);
             deep=Query(7);
             Assert(calls==4&&!deep.HasValue()&&deep.extraAccounts[0].balances.Single().amount=="2.1234","disconnect isolation");
+            for(int i=4;i<6;i++)for(int j=0;j<5;j++)if(i!=5||j!=1)LocalData.SetPlanKey(folder,Name(i,j),null);
+            var mm=new Provider(10,"MiniMax","",false);
+            calls=0;
+            Assert(Readers.QueryAccounts(mm,folder,Simulate).GetAwaiter().GetResult()&&calls==1&&
+                !mm.HasValue()&&mm.extraAccounts.Single().HasValue(),"extra-only MiniMax must block CLI fallback");
+            var badSlot=Name(1,2);
+            string badFile=Path.Combine(folder,badSlot+".dat");
+            var good=File.ReadAllBytes(badFile);var damaged=(byte[])good.Clone();damaged[damaged.Length-1]^=1;
+            File.WriteAllBytes(badFile,damaged);
+            LocalData.PlanKeyProblem blockedSlot=null;
+            try{LocalData.SetPlanKey(folder,Name(4,0),Value(4,0),true);throw new Exception("skipped damaged authorization");}
+            catch(LocalData.PlanKeyProblem ex){blockedSlot=ex;}
+            Assert(blockedSlot.Damaged&&blockedSlot.Route==routes[1]&&blockedSlot.Slot==2&&
+                !blockedSlot.Message.Contains(marker)&&!File.Exists(Path.Combine(folder,Name(4,0)+".dat"))&&
+                File.ReadAllBytes(badFile).SequenceEqual(damaged),"damaged account location and no implicit removal");
+            File.WriteAllBytes(badFile,good);
+            Assert(!LocalData.DisconnectDamaged(folder,blockedSlot)&&LocalData.ReadPlanKey(folder,badSlot)==Value(1,2),"stale repair cannot remove restored key");
+            File.WriteAllBytes(badFile,damaged);
+            Assert(LocalData.DisconnectDamaged(folder,blockedSlot)&&!File.Exists(badFile),"explicit targeted disconnect");
+            LocalData.SetPlanKey(folder,Name(4,0),Value(4,0),true);
+            Assert(LocalData.ReadPlanKey(folder,Name(4,0))==Value(4,0),"save after damaged slot removal");
+            LocalData.SetPlanKey(folder,badSlot,Value(1,2),true);
+            using(var locked=new FileStream(badFile,FileMode.Open,FileAccess.Read,FileShare.None)){
+                try{LocalData.SetPlanKey(folder,Name(4,1),Value(4,1),true);throw new Exception("skipped locked authorization");}
+                catch(LocalData.PlanKeyProblem ex){Assert(!ex.Damaged&&!LocalData.DisconnectDamaged(folder,ex),"lock is not corruption");}
+            }
+            LocalData.SetPlanKey(folder,Name(4,0),null);
+            LocalData.SetPlanKey(folder,Name(5,1),null);
+            Assert(!Readers.QueryAccounts(new Provider(10,"MiniMax","",false),folder,Simulate).GetAwaiter().GetResult(),"no authorization fallback");
             string duplicate=Name(1,4);
             File.WriteAllBytes(Path.Combine(folder,duplicate+".dat"),LocalData.Protect(duplicate,Value(0,3)));
             var blocked=Query(8);
@@ -92,6 +142,22 @@ class PrivacyTests {
             Readers.ParsePlan(p,Readers.Json(response));
             return p;
         }
+        var count=new{limit=100,remaining=56};
+        foreach(var sample in new object[]{new{usage=count},new{usage=count,usages=new{}},new{usage=count,limits=new[]{new{}}}}){
+            var unknown=Sample(8,sample);
+            Assert(unknown.rows.Count==1&&unknown.Primary().period=="当前周期","Kimi duration without evidence");
+        }
+        var time=Sample(8,new{usage=count,limits=new[]{
+            new{window=new{duration=7,timeUnit="TIME_UNIT_DAY"},detail=count},
+            new{window=new{duration=300,timeUnit="TIME_UNIT_MINUTE"},detail=count}}});
+        Assert(time.Primary().period=="5 小时"&&time.rows.Any(r=>r.period=="每周"),"explicit Kimi periods");
+        foreach(var unit in new[]{3,6}){
+            var unknown=Sample(9,new{data=new{limits=new[]{new{type="TOKENS_LIMIT",unit,percentage=10}}}});
+            Assert(unknown.Primary().period=="当前周期","GLM absent duration");
+        }
+        var mixed=Sample(9,new{data=new{limits=new object[]{
+            new{type="TOKENS_LIMIT",unit=3,percentage=90},new{type="TOKENS_LIMIT",unit=6,number=1,percentage=22}}}});
+        Assert(mixed.Primary().period=="每周"&&mixed.Primary().left==78,"GLM explicit week outranks unknown");
         foreach(int id in new[]{7,8,9,10}){
             var labelled=Sample(id,new{user=new{email="tester@example.invalid"}});
             Assert(labelled.account.Contains("•••")&&!Readers.Json(labelled).Contains("tester@"),"masked API identity");
@@ -152,6 +218,7 @@ class PrivacyTests {
         Console.WriteLine("API field checks PASS: DeepSeek exact money, Kimi legacy and ratio, GLM/Z.ai credits and MCP, MiniMax resets");
     }
     static void Main(){
+        ResponseChecks().GetAwaiter().GetResult();
         FieldChecks();
         var marker=Guid.NewGuid().ToString("N");
         var folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"private-test-"+marker);

@@ -17,7 +17,7 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  const browser=await chromium.launch({channel:'msedge',headless:true});
  const page=await browser.newPage({viewport:{width:410,height:540}});
  const errors=[],external=[];
- page.setDefaultTimeout(4500);
+ page.setDefaultTimeout(12000);
  try{
  await page.route(/^https?:\/\//i,route=>{external.push(route.request().resourceType());return route.abort()});
  page.on('pageerror',e=>errors.push(e.message));
@@ -26,7 +26,7 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
    window.chrome.webview={postMessage:m=>messages.push(m),addEventListener:()=>{}};
  });
  await page.goto(pathToFileURL(path.resolve(__dirname,'../build/panel.html')).href);
- await page.waitForFunction(()=>typeof window.receive==='function');
+ await page.waitForFunction(()=>typeof window.receive==='function',null,{polling:100});
  const inject=async d=>page.evaluate(obj=>{
    window.receive(obj);
    return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
@@ -41,6 +41,28 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  await inject(payload);
  await page.waitForSelector('.quota-shell[data-glass-ready]',{timeout:13000});
  await sent('ready');
+ for(const lang of ['en','zh-Hant','ja','ko','zh-Hans']){
+   await click('settings')
+   const picker=el('language')
+   await picker.selectOption(lang)
+   await sent('language:'+lang)
+   assert.equal(await page.locator('html').getAttribute('lang'),lang)
+   assert.equal(await picker.inputValue(),lang)
+   if(lang==='en')assert.match(await page.locator('.language').innerText(),/Language/)
+   for(const width of [260,336,410]){
+     await page.setViewportSize({width,height:540});await check()
+   }
+   await click('home')
+   await inject({...payload,language:lang})
+   await page.setViewportSize({width:260,height:540});await check()
+   await click('windows:1');await check()
+   await click('home');await click('all');await check()
+   await click('home');await page.setViewportSize({width:410,height:540})
+ }
+ await inject({...payload,language:'auto',systemLanguage:'ja'})
+ assert.equal(await page.locator('html').getAttribute('lang'),'ja')
+ await inject(payload)
+ console.log('Language selection and narrow panels PASS')
  await inject({...payload,items:items.map(q=>q.id===3?{...q,plan:'Free',account:'@s•••e',rows:[sample('chat','对话','每月',80)]}:q)});
  for(const width of [260,336,410]){
    await page.setViewportSize({width,height:540});await check();
@@ -88,6 +110,10 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  await click('add');await click('add:0');
  assert.equal(await page.evaluate(()=>messages.includes('addAccount:0')),false);
  await click('back');await click('add:0');await click('addAccount');await sent('addAccount:0');
+ await inject({kind:'login',waiting:true,message:'等待登录…'})
+ await click('cancelLogin');await sent('cancelLogin')
+ await inject({kind:'login',waiting:false,message:'已取消登录'})
+ assert.equal(await el('cancelLogin').count(),0)
  await inject({...payload,items:items.map(q=>q.id===2?{...q,independent:true}:q)});
  await click('add:2');assert.match(await page.locator('header').innerText(),/Claude/);
  await click('addAccount');await sent('addAccount:2');
@@ -133,6 +159,12 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  const reading=()=>el('windows:0').locator('.value').textContent();
  await inject(withLeft(100));assert.equal(await reading(),'100%');
  await inject(withLeft(null));assert.equal(await reading(),'—');
+ for(const [value,leftText,usedText] of [[0,'0%','100%'],[0.001,'<1%','>99%'],[0.31,'<1%','>99%'],[99.999,'>99%','<1%'],[100,'100%','0%']]){
+   for(const used of [false,true]){
+     await inject({...withLeft(value),used})
+     assert.equal(await reading(),used?usedText:leftText)
+   }
+ }
  const accounts={...payload,items:items.map((p,i)=>i?p:{...p,account:'te•••r@example.invalid',plan:'Plus',otherAccounts:['se•••d@example.invalid'],updatedAt:payload.time,
    rows:[sample('other','Other','5 小时',100),sample('main','Codex','每周',76)],
    alternate:{name:'Codex',plan:'Pro',account:'de•••t@example.invalid',rows:[sample('main','Codex','5 小时',42)]}})};
@@ -163,10 +195,22 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  if(process.argv.includes('--preview'))await page.screenshot({path:path.resolve(__dirname,'../build/checks/profiles.png')})
  await click('back');assert.equal(await page.locator('.accountLine span').first().textContent(),'de•••t@example.invalid')
  await click('home');assert.equal(await reading(),'42%')
- const absent={...selected,items:selected.items.map(q=>q.id?q:{...q,unavailable:true,displayEntry:q.entry})}
+ const absent={...selected,items:selected.items.map(q=>q.id?q:{...q,alternate:null,unavailable:true,displayEntry:q.entry})}
+ const unavailable=async()=>{
+   await el('follow').waitFor()
+   assert.match(await page.locator('.connection').innerText(),/固定账号不可用/)
+   assert.equal(await page.locator('.natural.data').count(),0)
+ }
+ await click('windows:0');await inject(absent);await unavailable()
+ await inject({kind:'open',id:0});await unavailable()
+ await inject({kind:'open',id:1});await page.locator('.platformTabs button').first().click();await unavailable()
+ await click('home')
  await inject(absent);assert.equal(await el('windows:0').locator('.value').count(),0)
  await click('windows:0');assert.match(await page.locator('.connection').innerText(),/固定账号不可用/)
- await inject(selected);await click('follow');await sent('display:0:auto')
+ await inject(selected);await click('home');assert.equal(await reading(),'42%')
+ await inject({kind:'open',id:0})
+ assert.equal(await page.locator('.accountLine span').first().textContent(),'de•••t@example.invalid')
+ await click('accounts');await click('follow');await sent('display:0:auto')
  await click('remove:1');await click('confirmDetach');await sent('detach:0:secondary')
  await click('home')
  assert.equal(await page.evaluate(()=>messages.filter(x=>x==='refresh').length),0)
@@ -329,7 +373,7 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.deepEqual(external,[]);
  assert.deepEqual(errors,[]);console.log('Panel PASS: offline rendering, progressive results, auto periods, money, regions, visibility, settings, 260/320/336/410px, menu placement, 12 toggles, 10 reopen cycles, reduced motion, empty state');
  }catch(e){
-   await page.screenshot({path:path.resolve(__dirname,'../build/panel-failure.png')});
+   await page.screenshot({path:path.resolve(__dirname,'../build/panel-failure.png'),timeout:3000}).catch(()=>{});
    if(errors.length)console.error(errors.slice(0,3));
    throw e;
  }finally{await browser.close()}

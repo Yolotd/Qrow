@@ -22,3 +22,11 @@ jobs:
       - run: npm.cmd ci --prefix src/ui --ignore-scripts --no-audit --no-fund
       - run: ./tools/build.ps1
       - run: ./tools/test.ps1
+      - run: ./tests/package-paths.ps1
+      - name: Edge panel regression
+        shell: pwsh
+        run: |
+          npm.cmd install --prefix build/edge --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          if ($LASTEXITCODE) { throw 'Playwright install failed' }
+          $env:NODE_PATH = Join-Path $PWD 'build/edge/node_modules'
+          node tests/panel.cjs

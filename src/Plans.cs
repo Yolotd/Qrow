@@ -92,8 +92,8 @@ internal static partial class Readers {
     }
     static Task QueryDeepSeek(Provider p)=>QueryAccounts(p,LocalData.Folder,QueryRegion);
     static async Task QueryPlan(Provider p,Detection d){
-        bool hasPrimary=await QueryAccounts(p,LocalData.Folder,QueryRegion);
-        if(!hasPrimary&&p.id==10&&d.Mmx!=null){
+        bool hasAuthorization=await QueryAccounts(p,LocalData.Folder,QueryRegion);
+        if(!hasAuthorization&&p.id==10&&d.Mmx!=null){
             p.via="MiniMax";p.note="";
             await Task.Run(()=>Read(p,d.Mmx,d.MmxArgs,MiniMax));
         }
@@ -109,7 +109,7 @@ internal static partial class Readers {
                     if(a.key==null)continue;
                     if(a.key.Length<8||a.key.Length>4096||a.key.Any(c=>c<33||c>126))throw new InvalidDataException();
                     a.identity=PlanIdentity(route,a.key);
-                }catch{a.problem="无法解密授权，请重新连接";}
+                }catch{a.problem=route.Label+" · "+LocalData.PlanLabel(slot)+" 授权无法读取，请检查本机授权";}
                 accounts.Add(a);
             }
         }
@@ -146,7 +146,26 @@ internal static partial class Readers {
                 p.extraAccounts.Add(dest);
             }
         }
-        return primary!=null;
+        // Even a disabled, damaged or extra-only slot is an explicit account
+        // choice. Never silently add a different CLI identity to that profile.
+        return true;
+    }
+    const int ResponseLimit=512*1024;
+    internal static async Task<string> ReadPlanResponse(Stream stream){
+        // Bound the wire bytes even for chunked replies with no Content-Length.
+        var chunk=new byte[4096];
+        using(var data=new MemoryStream()){
+            for(;;){
+                int count=await stream.ReadAsync(chunk,0,Math.Min(chunk.Length,ResponseLimit-(int)data.Length+1));
+                if(count==0)break;
+                if(data.Length+count>ResponseLimit)throw new InvalidDataException();
+                data.Write(chunk,0,count);
+            }
+            int length=(int)data.Length;
+            var bytes=data.GetBuffer();
+            int offset=length>=3&&bytes[0]==0xef&&bytes[1]==0xbb&&bytes[2]==0xbf?3:0;
+            return new UTF8Encoding(false,true).GetString(bytes,offset,length-offset);
+        }
     }
     static async Task<Provider> QueryRegion(PlanRoute route,string key) {
         if(String.IsNullOrEmpty(key))return null;
@@ -162,12 +181,8 @@ internal static partial class Readers {
             req.Method="GET";req.Accept="application/json";req.Headers["Authorization"]=(route.Bearer?"Bearer ":"")+key;
             using(var timer=new System.Threading.Timer(_=>req.Abort(),null,15000,-1))
             using(var reply=(HttpWebResponse)await req.GetResponseAsync()){
-                if(reply.StatusCode!=HttpStatusCode.OK||reply.ContentLength>524288){p.note="额度服务返回异常";return p;}
-                using(var reader=new StreamReader(reply.GetResponseStream(),Encoding.UTF8)){
-                    var chars=new char[524289];int n=await reader.ReadBlockAsync(chars,0,chars.Length);
-                    if(n==chars.Length)throw new InvalidDataException();
-                    ParsePlan(p,new string(chars,0,n));
-                }
+                if(reply.StatusCode!=HttpStatusCode.OK||reply.ContentLength>ResponseLimit){p.note="额度服务返回异常";return p;}
+                using(var stream=reply.GetResponseStream())ParsePlan(p,await ReadPlanResponse(stream));
             }
         }catch(WebException e){
             using(var reply=e.Response as HttpWebResponse){
@@ -246,15 +261,17 @@ internal static partial class Readers {
             if(!(ratio>=0&&ratio<=1))continue;
             Add(p,key=="limit_7d"?"kimi-week":"kimi-"+key,"Kimi",key=="limit_7d"?"每周":key=="limit_5h"?"5 小时":"每月",100*(1-ratio),KimiReset(pool));
         }
-        // A lone usage object can also come from a lapsed account with no tier.
-        bool unspecified=Items(data,"limits").Length==0&&pools==null;
-        Add(p,unspecified?"kimi-current":"kimi-week","Kimi",unspecified?"当前周期":"每周",LeftOf(main,"limit","used"),KimiReset(main));
+        // Presence of another pool (including an empty object) says nothing
+        // about the duration of the legacy top-level count.
+        if(!p.rows.Any(r=>r.key=="kimi-week"))
+            Add(p,"kimi-current","Kimi","当前周期",LeftOf(main,"limit","used"),KimiReset(main));
         foreach(var w in Items(data,"limits")){
             object window=Get(w,"window"),q=Get(w,"detail");
             var dur=Number(window,"duration");
             string unit=Str(window,"timeUnit");
-            string label=unit=="TIME_UNIT_MINUTE"&&dur==300||unit=="TIME_UNIT_HOUR"&&dur==5?"5 小时":"滚动";
-            Add(p,label=="5 小时"?"kimi-limit_5h":"kimi-"+WindowId(unit,dur),"Kimi",label,LeftOf(q,"limit","used"),KimiReset(q));
+            string label=unit=="TIME_UNIT_MINUTE"&&dur==300||unit=="TIME_UNIT_HOUR"&&dur==5?"5 小时":
+                unit=="TIME_UNIT_DAY"&&dur==7||unit=="TIME_UNIT_WEEK"&&dur==1?"每周":"当前周期";
+            Add(p,label=="5 小时"?"kimi-limit_5h":label=="每周"?"kimi-week":"kimi-"+WindowId(unit,dur),"Kimi",label,LeftOf(q,"limit","used"),KimiReset(q));
         }
     }
     // Keep a pin on its original model and period even if the server reorders windows.
@@ -275,8 +292,8 @@ internal static partial class Readers {
             var remaining=LeftOf(w,"usage","currentValue")??100-percent;
             var unit=Number(w,"unit");var count=Number(w,"number");
             string period=type=="TIME_LIMIT"&&unit==5&&count==1?"每月":
-                unit==3&&(count==5||count==null)?"5 小时":
-                unit==6&&(count==1||count==null)||unit==1&&count==7?"每周":"当前周期";
+                unit==3&&count==5?"5 小时":
+                unit==6&&count==1||unit==1&&count==7?"每周":"当前周期";
             Add(p,"glm-"+WindowId(type+"-"+period+(period=="当前周期"?unit?.ToString(CultureInfo.InvariantCulture):""),period=="当前周期"?count:null),type=="TIME_LIMIT"?"MCP":"Coding Plan",period,remaining,Millis(w,"nextResetTime"));
         }
     }

@@ -76,7 +76,99 @@ class Probe {
         Check(Readers.GoogleRetryDelay("请先在官方客户端登录，再刷新",200)<0);
         Console.WriteLine("Google split frame, early result, rejected responses, shared query, schedule and reset PASS");
     }
-    static void Check(bool truth){ if(!truth)throw new Exception("Test failed"); }
+    static void Check(bool truth,[System.Runtime.CompilerServices.CallerLineNumber] int line=0){
+        if(!truth)throw new Exception("Probe failed at line "+line);
+    }
+    static async Task ProfileChecks(){
+        Provider Profile(string home="",string key="",int? left=null){
+            var p=new Provider(0,"Codex","Codex",true){accountKey=key,profileHome=home,updatedAt=111};
+            if(left.HasValue)p.rows.Add(new Bucket{left=left.Value});
+            else p.note=Readers.QueryFailure;
+            return p;
+        }
+        var first=Profile();
+        first.extraAccounts.Add(Profile("isolated-A","",81));
+        var old=first.WithAvailableAccount();
+        var now=Profile();
+        now.extraAccounts.Add(Profile("isolated-B"));
+        now.extraAccounts.Add(Profile("isolated-A"));
+        var raw=RefreshPolicy.Merge(old,now);
+        Check(!raw.HasValue()&&!raw.extraAccounts[0].HasValue());
+        Check(raw.extraAccounts[1].stale&&raw.extraAccounts[1].Primary().left==81);
+        var displayed=new[]{now};
+        RefreshPolicy.MergeAll(new[]{old},displayed);
+        Check(displayed[0].removable&&displayed[0].profileHome=="isolated-A"&&displayed[0].Primary().left==81);
+        Check(!Readers.Json(displayed).Contains("isolated-")&&!now.HasValue()&&now.extraAccounts.Count==2);
+        var alternate=Profile();alternate.alternate=Profile("","",53);
+        var promoted=alternate.WithAvailableAccount();
+        Check(!RefreshPolicy.Merge(promoted,Profile()).HasValue());
+        now=Profile();now.alternate=Profile();
+        var merged=RefreshPolicy.Merge(promoted,now);
+        Check(!merged.HasValue()&&merged.alternate.Primary().left==53);
+        var same=Profile("isolated-A","known",61);
+        Check(!RefreshPolicy.Merge(same,Profile("isolated-B","known")).HasValue());
+        Check(!RefreshPolicy.Merge(same,Profile("isolated-A","changed")).HasValue());
+        var logout=Profile("isolated-A","known");logout.signedIn=false;
+        Check(!RefreshPolicy.Merge(same,logout).HasValue());
+        Check(!RefreshPolicy.Merge(logout,Profile("isolated-A","known")).HasValue());
+        var custom=Profile("","known",37);custom.cliHome="configured";
+        Check(!RefreshPolicy.Merge(custom,Profile("","known")).HasValue());
+
+        var previous=Profile("","root",85);
+        previous.extraAccounts.Add(same);
+        var rejected=Profile("","root");rejected.note=Readers.RateLimited;
+        var early=RefreshPolicy.Merge(previous,rejected);
+        Check(early.extraAccounts.Single().stale&&early.extraAccounts.Single().Primary().left==61);
+        await Readers.ReadProfiles(rejected,new string[0],q=>throw new Exception("Unexpected read"));
+        Check(RefreshPolicy.Merge(previous,rejected).extraAccounts.Count==0);
+        var expired=Profile("isolated-A");expired.note="查询超时，请稍后重试";
+        var last=RefreshPolicy.Merge(same,expired);
+        Check(last.stale&&last.accountKey=="known"&&last.Primary().left==61&&!last.selectable);
+        Check(RefreshPolicy.Merge(previous,expired).Primary().left==61);
+        Check(!RefreshPolicy.Merge(Profile("isolated-B","known",85),expired).HasValue());
+        previous.extraAccounts.Add(Profile("removed","removed",99));
+        var paused=Profile("","root");paused.note=Readers.RateLimited;
+        await Readers.ReadProfiles(paused,new[]{"isolated-A"},q=>throw new Exception("Called a paused provider"));
+        merged=RefreshPolicy.Merge(previous,paused);
+        Check(merged.stale&&merged.Primary().left==85&&merged.extraAccounts.Count==1);
+        var kept=merged.extraAccounts.Single();
+        Check(kept.stale&&kept.accountKey=="known"&&kept.updatedAt==111&&kept.Primary().left==61&&kept.note==Readers.RateLimited);
+        var partial=Profile("","root",79);
+        int reads=0;
+        var frames=new System.Collections.Generic.List<Provider>();
+        await Readers.ReadProfiles(partial,new[]{"slow","limited","isolated-A"},q=>{
+            reads++;
+            if(reads==1)q.rows.Add(new Bucket{left=24});
+            else q.note=Readers.RateLimited;
+            return Task.CompletedTask;
+        },frames.Add);
+        Check(reads==2&&frames.Count==2&&frames[0].pending&&!frames[0].extraAccounts[0].HasValue());
+        Check(frames[1].extraAccounts[0].Primary().left==24&&frames[1].extraAccounts[1].pending);
+        Check(RefreshPolicy.Merge(previous,frames[1]).extraAccounts[2].Primary().left==61);
+        Check(!partial.pending&&partial.extraAccounts[2].skipped&&partial.extraAccounts[2].note==Readers.RateLimited);
+        var completed=RefreshPolicy.Merge(previous,partial);
+        Check(completed.extraAccounts[2].stale&&completed.extraAccounts[2].Primary().left==61);
+        Console.WriteLine("Profiles: promotion, source isolation, skipped requests, detach and progressive publication PASS");
+    }
+    static void ChoiceChecks(){
+        var folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"choices-"+Guid.NewGuid().ToString("N"));
+        try{
+            LocalData.SaveChoice(folder,0,"fixture");
+            var damaged=Path.Combine(folder,"display-2.dat");
+            File.WriteAllBytes(damaged,new byte[]{1,2,3});
+            var choices=new AccountChoices(folder);
+            var codex=new Provider(0,"Codex","",true){accountKey="fixture",rows={new Bucket{left=17}}};
+            var claude=new Provider(2,"Claude","",true){rows={new Bucket{left=71}}};
+            choices.Apply(codex);choices.Apply(claude);
+            Check(choices.LoadFailed&&codex.pinned&&!codex.unavailable&&claude.pinned&&claude.unavailable);
+            Check(choices.Select(claude,"auto")&&!choices.LoadFailed&&!claude.unavailable&&!claude.pinned);
+            Check(!new AccountChoices(folder).LoadFailed);
+        }finally{
+            foreach(var name in new[]{"display-0.dat","display-2.dat"})File.Delete(Path.Combine(folder,name));
+            if(Directory.Exists(folder))Directory.Delete(folder);
+        }
+        Console.WriteLine("Per-provider damaged preferences and follow-current recovery PASS");
+    }
     // Exercise the same parsers as the signed clients without starting a process.
     // All three reset representations below denote the same instant.
     static void ClientWindowChecks(){
@@ -242,6 +334,19 @@ class Probe {
         Check(!Load(who,new{rateLimits=new{primary=new{windowDurationMins=300}}}).HasValue());
         Check(!Load(who,new{rateLimits=new{primary=new{usedPercent=(int?)null}}}).HasValue());
         Check(Load(who,new{rateLimits=new{primary=new{usedPercent=0}}}).Primary().left==100);
+        var valid=new{planType="plus",primary=new{usedPercent=32,windowDurationMins=300}};
+        foreach(object empty in new object[]{new{},new{primary=new{}},new{primary=new{usedPercent=101}}})
+            Check(Load(who,new{rateLimitsByLimitId=new{codex=empty},rateLimits=valid}).Primary().left==68);
+        foreach(object conflict in new object[]{new{planType="free"},new{limitId="other"},new{email="other@example.invalid"}})
+            Check(!Load(who,new{rateLimitsByLimitId=new{codex=conflict},rateLimits=valid}).HasValue());
+        var tiny=Load(who,new{rateLimits=new{primary=new{usedPercent=99.999},secondary=new{usedPercent=0.001}}});
+        Check(Math.Abs(tiny.rows[0].left-0.001)<1e-10&&Math.Abs(tiny.rows[1].left-99.999)<1e-10);
+        Check(tiny.rows[0].Percent(false)=="<1%"&&tiny.rows[0].Percent(true)==">99%");
+        Check(tiny.rows[1].Percent(false)==">99%"&&tiny.rows[1].Percent(true)=="<1%");
+        foreach(var item in new[]{(0d,"0%","100%"),(1d,"1%","99%"),(20.5,"21%","80%"),(99d,"99%","1%"),(100d,"100%","0%")}){
+            var value=new Bucket{left=item.Item1};
+            Check(value.Percent(false)==item.Item2&&value.Percent(true)==item.Item3);
+        }
         var inconsistent=new Provider(0,"Codex","",true);
         Readers.OpenAI(inconsistent,Readers.Json(new{identity=who,limits=new{result=new{rateLimits=paid}},
             sessions=new{activeSessionId="one",sessions=new[]{
@@ -397,6 +502,8 @@ class Probe {
         GoogleChecks().GetAwaiter().GetResult();
         CodexChecks();
         AccountChecks();
+        ProfileChecks().GetAwaiter().GetResult();
+        ChoiceChecks();
         ClientWindowChecks();
         var meter=new Provider(0,"test","",true);
         var sources=new[]{meter};
@@ -441,7 +548,7 @@ class Probe {
                 Readers.ParsePlan(error,id==8?@"{""error"":{}}":id==9?@"{""code"":1001,""success"":false}":@"{""base_resp"":{""status_code"":1004}}");
                 Check(error.rows.Count==0&&error.note!="");
                 var one=new Provider(id,"test","",true);
-                Readers.ParsePlan(one,id==8?@"{""usages"":{""limit_5h"":{""used_ratio"":0.4}}}":id==9?@"{""data"":{""limits"":[{""type"":""TOKENS_LIMIT"",""unit"":3,""percentage"":40}]}}":@"{""model_remains"":[{""current_interval_remaining_percent"":60,""start_time"":1770000000000,""end_time"":1770018000000}]}");
+                Readers.ParsePlan(one,id==8?@"{""usages"":{""limit_5h"":{""used_ratio"":0.4}}}":id==9?@"{""data"":{""limits"":[{""type"":""TOKENS_LIMIT"",""unit"":3,""number"":5,""percentage"":40}]}}":@"{""model_remains"":[{""current_interval_remaining_percent"":60,""start_time"":1770000000000,""end_time"":1770018000000}]}");
                 Readers.MergeRegion(platform,one,route);
             }
             Check(platform.rows.Count==2&&platform.rows.All(x=>x.left==60&&x.period=="5 小时"));
@@ -496,7 +603,7 @@ class Probe {
         var regional=new Provider(9,"ZCode","",true);
         foreach(var route in Readers.Routes.Where(r=>r.Id==9)){
             var region=new Provider(9,"ZCode","",true);
-            Readers.ParsePlan(region,Readers.Json(new{data=new{level=regional.regions.Count==0?"free":"pro",limits=new[]{new{type="TOKENS_LIMIT",unit=3,percentage=50}}}}));
+            Readers.ParsePlan(region,Readers.Json(new{data=new{level=regional.regions.Count==0?"free":"pro",limits=new[]{new{type="TOKENS_LIMIT",unit=3,number=5,percentage=50}}}}));
             Readers.MergeRegion(regional,region,route);
         }
         Check(regional.plan==""&&regional.rows[0].group.Contains("Free")&&regional.rows[1].group.Contains("Pro"));
@@ -519,10 +626,10 @@ class Probe {
         Readers.Glm(t,@"{""data"":{""limits"":[{""type"":""TOKENS_LIMIT"",""unit"":3,""number"":5,""percentage"":68},{""type"":""OTHER"",""percentage"":50}]}}");
         Check(t.rows.Count==1&&t.Primary().left==32&&t.Primary().period=="5 小时");
         t.rows.Clear();
-        Readers.Glm(t,@"{""data"":{""limits"":[{""type"":""TOKENS_LIMIT"",""unit"":6,""percentage"":20},{""type"":""TOKENS_LIMIT"",""unit"":3,""percentage"":70}]}}");
+        Readers.Glm(t,@"{""data"":{""limits"":[{""type"":""TOKENS_LIMIT"",""unit"":6,""number"":1,""percentage"":20},{""type"":""TOKENS_LIMIT"",""unit"":3,""number"":5,""percentage"":70}]}}");
         Check(t.rows[0].period=="每周"&&t.Primary().left==30);
         t.rows.Clear();
-        Readers.Glm(t,@"{""data"":{""limits"":[{""type"":""TOKENS_LIMIT"",""unit"":3,""percentage"":70},{""type"":""TOKENS_LIMIT"",""unit"":6,""number"":1,""percentage"":20}]}}");
+        Readers.Glm(t,@"{""data"":{""limits"":[{""type"":""TOKENS_LIMIT"",""unit"":3,""number"":5,""percentage"":70},{""type"":""TOKENS_LIMIT"",""unit"":6,""number"":1,""percentage"":20}]}}");
         Check(t.Primary().period=="5 小时");
         t.rows.Clear();
         Readers.MiniMax(t,@"{""model_remains"":[{""model_name"":""M"",""start_time"":1760000000000,""end_time"":1760018000000,""current_interval_remaining_percent"":75,""current_weekly_remaining_percent"":51},{""current_interval_usage_count"":2,""current_interval_total_count"":50}]}");
