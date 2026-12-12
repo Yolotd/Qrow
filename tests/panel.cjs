@@ -513,6 +513,24 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  console.log('Visible-only keyboard and accessibility controls, menu focus and single-view fallback PASS')
  async function menuBounds(){
    await page.waitForTimeout(620)
+   // Slow compositors can still be shrinking at this point. Keep the timed
+   // observation, then synchronize on the host height, not on a passing menu.
+   const sample=await page.evaluate(()=>{
+    const shell=document.querySelector('.quota-shell')
+    const nav=shell.querySelector('nav')
+    const expected=Math.min(innerHeight,shell.querySelector('header').offsetHeight+
+     shell.querySelector('.natural').offsetHeight+nav.offsetHeight+2)
+    const overlap=document.querySelector('.platformPopup').getBoundingClientRect().bottom-nav.getBoundingClientRect().top
+    return {width:innerWidth,height:shell.offsetHeight,expected,overlap}
+   })
+   if(sample.overlap>1)console.warn('Menu overlap at 620 ms',JSON.stringify(sample))
+   await page.waitForFunction(expected=>{
+    const last=messages.findLast(m=>m.startsWith('height:'))
+    return document.querySelector('.quota-shell').offsetHeight===expected&&Number(last?.split(':')[1])===expected
+   },sample.expected,{timeout:4000})
+   // Allow the resize observer and the popover positioner to paint.
+   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>
+    requestAnimationFrame(()=>requestAnimationFrame(()=>done())))))
    const bounds=await page.evaluate(()=>{
     const r=s=>document.querySelector(s).getBoundingClientRect()
     return [r('.quota-shell').top,r('.platformPopup').top,r('.platformPopup').bottom,r('nav').top]
