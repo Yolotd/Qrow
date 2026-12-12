@@ -41,14 +41,7 @@ function Action({children,className='',...props}){
 }
 const Choices=({label,options,value,change,cl=''})=><GlassTabs aria-label={label} size="sm" className={'controls '+cl} value={String(value)} onValueChange={v=>change(Number(v))} options={options.map((label,i)=>({value:String(i),label}))}/>
 const Tool=({icon,name,act,cl=''})=><Action className={'tool '+cl} aria-label={name} title={name} onClick={act}><Icon n={icon}/></Action>
-const opts={borderColor:'#fff',borderWidth:1,borderAlpha:.78,refraction:.45,bendDepth:.48,light:.07,shadow:0,dispersion:.015,dark:{borderAlpha:.26,tintColor:'#111d32',tint:.88}}
-// Leave the radial edge and shadow to GlassCard. Only adjust the tint and saturation.
-const frost={saturation:1.13,dark:{tintColor:'#101b34',tint:.7}}
-const materials=[
- {name:'原版',tint:.88,blur:15,optics:opts},
- {name:'磨砂',tint:.58,blur:31,optics:frost},
- {name:'轻透',tint:.35,blur:19,optics:{...frost,dark:{...frost.dark,tint:.54}}}
-]
+const glass={tint:.35,blur:19,optics:{saturation:1.13,dark:{tintColor:'#101b34',tint:.54}}}
 function ReflectedLight(){
  return <svg aria-hidden="true" className="ambient" viewBox="0 0 1440 960" preserveAspectRatio="none">
   <defs>
@@ -71,9 +64,7 @@ function Rail({value,low,stale=false}){
 }
 const percent=n=><>{n}<em>%</em></>
 function App(){
- const [active,setActive]=useState(1),[page,setPage]=useState('detail'),[both,setBoth]=useState(!singleTemplate)
- const [material,setMaterial]=useState(2)
- const {name:surface,...glass}=materials[material]
+ const [active,setActive]=useState(1),[page,setPage]=useState('detail'),[both,setBoth]=useState(true)
  const [size,setSize]=useState(0),[vw,setVw]=useState(innerWidth),[dark,setDark]=useState(false)
  const [mode,setMode]=useState('left'),[failure,setFailure]=useState(false)
  const [busy,setBusy]=useState(false),[menu,setMenu]=useState(false)
@@ -213,11 +204,10 @@ function App(){
  }
  const showMain=twin||page==='home',showDetail=page==='detail'||(twin&&page==='home')
  const dockCount=space>=visible.length*63-2?visible.length:Math.max(0,Math.floor((space-36)/63))
- return <div className={'stage '+(!motion?'still ':'')+(twin?'paired':'single')} data-surface={surface} style={{'--w':width+'px'}}>
+ return <div className={'stage '+(!motion?'still ':'')+(twin?'paired':'single')} data-surface="轻透" style={{'--w':width+'px'}}>
   <ReflectedLight/>
   <div className="studio">
    <div className="wordmark"><Mark/>Qrow<span>交互原型</span></div>
-   <Choices label="面板材质" cl="surface" options={materials.map(m=>m.name)} value={material} change={setMaterial}/>
    <Choices label="宽度" cl="sizes" options={sizes} value={size} change={setSize}/>
    <div className="actions"><Action aria-pressed={failure} onClick={()=>{if(!failure){setEnabled(a=>[...new Set([...a,1])]);turn(1)}setFailure(!failure)}}>{failure?'恢复连接':'模拟超时'}</Action>
     <Action disabled={vw<width*2+62} onClick={()=>{setBoth(!both);go(both?'home':'detail')}}>{twin?'单窗体验':'并排对照'}</Action><Tool icon={dark?'sun':'moon'} name="预览主题" act={()=>setDark(!dark)}/></div>

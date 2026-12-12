@@ -8,7 +8,8 @@ const {pathToFileURL}=require('node:url'),path=require('node:path')
  p.on('pageerror',err=>errors.push(err.message))
  await p.route(/^https?:/i,r=>{external.push(r.request().url());return r.abort()})
  const settle=async()=>p.waitForTimeout(560)
- const shot=async n=>{await settle();await p.screenshot({path:'preview/'+n+'.png',fullPage:true})}
+ require('node:fs').mkdirSync('build/checks/prototype',{recursive:true})
+ const shot=async n=>{await settle();await p.screenshot({path:'build/checks/prototype/'+n+'.png',fullPage:true})}
  const click=async s=>p.locator(s).first().click({timeout:4000})
  const text=async s=>p.locator(s).first().innerText({timeout:3500})
  const checkPeriods=async()=>assert.equal(await p.locator('.periodrow').evaluateAll(rows=>rows.length>0&&rows.every(el=>{
@@ -51,9 +52,6 @@ const {pathToFileURL}=require('node:url'),path=require('node:path')
  await checkPrimary()
  await check()
  assert.equal(await p.locator('.stage').getAttribute('data-surface'),'轻透')
- await click('.surface button:nth-of-type(3)');await check();await shot('08-轻透')
- await click('.surface button:first-of-type');await check()
- await click('.surface button:nth-of-type(2)');await check()
  await click('.sizes button:nth-of-type(3)');await shot('02-紧凑');await check();await checkPrimary()
  await click('.sizes button:nth-of-type(4)');await shot('03-窄版');await check();await checkPrimary()
  await click('.actions button:first-child');await shot('04-超时');await check();assert.match(await text('.offline .primary'),/5 小时/)
@@ -76,7 +74,7 @@ const {pathToFileURL}=require('node:url'),path=require('node:path')
   await p.setViewportSize({width,height:765});await check();await click('.item:first-child');await check();await click('[aria-label="返回总览"]')
  }
  await p.setViewportSize({width:1000,height:780})
- await p.goto(pathToFileURL(path.resolve('preview/AI额度-单窗模板.html')).href)
+ await p.reload();await click('.actions button:nth-child(2)');await click('.item:nth-child(2)')
  await p.waitForSelector('.details')
  await check()
  assert.equal(await p.locator('.item .pressGlass,.periodrow .pressGlass,.rail .pressGlass,.meta .pressGlass').count(),0)
@@ -167,7 +165,7 @@ const {pathToFileURL}=require('node:url'),path=require('node:path')
  await panel.evaluate(el=>Promise.all(el.getAnimations({subtree:true})
   .filter(a=>Number.isFinite(a.effect.getComputedTiming().endTime)).map(a=>a.finished)))
  const box=await panel.boundingBox()
- await p.screenshot({path:'preview/11-after.png',clip:{
+ await p.screenshot({path:'build/checks/prototype/11-after.png',clip:{
   x:Math.floor(box.x)-24,y:Math.floor(box.y)-20,width:Math.ceil(box.width)+48,height:Math.ceil(box.height)+28
  }})
  assert.deepEqual(errors,[]);assert.deepEqual(external,[])
