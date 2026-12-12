@@ -31,7 +31,8 @@ New-Item -ItemType Directory -Path $testDir -Force | Out-Null
 Expand-Archive dist/Qrow-win-x64.zip -DestinationPath $testDir -Force
 $app=Join-Path $testDir 'Qrow.exe'
 $exe=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($app))
-if($exe -match 'live\.png|detail\.png|check\.txt'){throw 'Diagnostic strings in shipping app'}
+if($exe -match 'live\.png|detail\.png|check\.txt|build/checks/glass|--exercise'){throw 'Diagnostic strings in shipping app'}
+if([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($app)) -match 'CopyFromScreen|GlassProbe|StripProbe'){throw 'Desktop diagnostic code in shipping app'}
 $guard=Start-Process -FilePath $app -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
 if(!$guard.WaitForExit(10000) -or $guard.ExitCode -ne 2){throw 'Release diagnostic guard failed'}
 Copy-Item -LiteralPath dist/Qrow-Setup.exe -Destination $testDir -Force

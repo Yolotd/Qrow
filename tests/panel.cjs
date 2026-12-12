@@ -40,6 +40,21 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  await inject(payload);
  await page.waitForSelector('.quota-shell[data-glass-ready]',{timeout:13000});
  await sent('ready');
+ const solo={...payload,items:items.map((q,i)=>i?{...q,rows:[],balances:[]}:q)};
+ await inject(solo);await click('windows:0');
+ assert.equal(await page.locator('.stage').evaluate(el=>getComputedStyle(el).backgroundImage),'none');
+ await inject({...payload,items:items.slice(0,2)});
+ assert.ok(await page.locator('nav').evaluate(el=>{
+   const nav=el.getBoundingClientRect(),back=el.querySelector('[data-act=home]').getBoundingClientRect(),tabs=el.querySelector('.platformTabs').getBoundingClientRect()
+   return back.left-nav.left<20&&tabs.left-back.right<=8&&tabs.width<=150
+ }));
+ await inject(solo);
+ assert.equal(await page.locator('nav').count(),0);
+ assert.equal(await page.locator('.detailActions [data-act=home]').count(),1);
+ for(const width of [260,336,410]){await page.setViewportSize({width,height:400});await check()}
+ await inject(payload);assert.equal(await page.locator('nav').count(),1);
+ await inject(solo);assert.equal(await page.locator('nav').count(),0);
+ await click('home');await page.setViewportSize({width:410,height:540});
  const withLeft=left=>({...payload,items:items.map((p,i)=>i?p:{...p,rows:[sample('5h','Codex','5 小时',left)]})});
  const reading=()=>el('windows:0').locator('.value').textContent();
  await inject(withLeft(100));assert.equal(await reading(),'100%');

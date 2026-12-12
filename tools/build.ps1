@@ -1,4 +1,4 @@
-param([switch]$SkipUi,[switch]$SetupPreview)
+param([switch]$SkipUi,[switch]$SetupPreview,[switch]$StripProbe,[switch]$GlassProbe)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
 $dest='dist\Qrow'
@@ -12,7 +12,7 @@ $sdk=Get-ChildItem "$env:ProgramFiles\dotnet\sdk" -Directory | Where-Object {Tes
 $csc="$($sdk.FullName)\Roslyn\bincore\csc.dll"
 $common=@('/nologo','/nostdlib+','/optimize+','/utf8output','/platform:x64','/langversion:latest','/codepage:65001')
 foreach($dll in 'mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Web.Extensions','System.IO.Compression','System.IO.Compression.FileSystem','System.Xml','Microsoft.CSharp'){$common+="/r:$fx\$dll.dll"}
-$wv=@()
+$wv=@('/win32manifest:src/Qrow.manifest')
 $common+="/r:$fx\System.Security.dll"
 foreach($dll in 'WindowsBase','UIAutomationTypes','UIAutomationClient'){$wv+="/r:$fx\WPF\$dll.dll"}
 Copy-Item 'src\assets\LICENSE-Lobe.txt' $dest -Force
@@ -29,6 +29,19 @@ if(Test-Path 'build\webview\LICENSE.txt'){Copy-Item 'build\webview\LICENSE.txt' 
 $assets=@('/resource:build\panel.html,panel.html')
 foreach($pic in Get-ChildItem src/assets -Filter *.png){$assets+="/resource:$($pic.FullName),$($pic.Name)"}
 $base=@('src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs')
+if($GlassProbe){
+    $testDir="build\checks\glass"
+    New-Item -ItemType Directory -Force -Path $testDir | Out-Null
+    Copy-Item "$dest\*.dll" $testDir -Force
+    dotnet $csc @common @wv @assets /target:exe /define:GLASS_PROBE /main:Quota.GlassProbe "/out:$testDir\GlassProbe.exe" @base src/Host.cs src/PlanDialog.cs tests/GlassProbe.cs
+    if($LASTEXITCODE){throw 'Glass probe build failed'}
+    return
+}
+if($StripProbe){
+    dotnet $csc @common @wv @assets /target:exe /main:Quota.StripProbe "/out:build\StripProbe.exe" @base src/Host.cs src/PlanDialog.cs tests/StripProbe.cs
+    if($LASTEXITCODE){throw 'Strip probe build failed'}
+    return
+}
 dotnet $csc @common /target:exe "/out:build\Probe.exe" @base tests/Probe.cs
 if($LASTEXITCODE){throw 'Probe build failed'}
 dotnet $csc @common /target:exe "/out:build\PrivacyTests.exe" @base tests/Privacy.cs

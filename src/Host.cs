@@ -17,6 +17,37 @@ using Microsoft.Web.WebView2.WinForms;
 using Timer=System.Windows.Forms.Timer;
 
 namespace Quota {
+internal static class Backdrop {
+    [StructLayout(LayoutKind.Sequential)] struct Accent { public int state,flags;public uint tint;public int animation; }
+    [StructLayout(LayoutKind.Sequential)] struct Composition { public int attribute;public IntPtr data;public IntPtr length; }
+    [DllImport("user32.dll")] static extern bool SetWindowCompositionAttribute(IntPtr handle,ref Composition data);
+    static bool Tint(IntPtr handle,bool dark){
+        var accent=new Accent{state=4,tint=dark?0x94382515u:0x85FFF9F5u};
+        var size=Marshal.SizeOf(typeof(Accent));
+        var data=new Composition{attribute=19,data=Marshal.AllocHGlobal(size),length=new IntPtr(size)};
+        try{
+            Marshal.StructureToPtr(accent,data.data,false);
+            return SetWindowCompositionAttribute(handle,ref data);
+        }catch(EntryPointNotFoundException){return false;}
+        finally{Marshal.FreeHGlobal(data.data);}
+    }
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr handle,int attribute,ref int value,int length);
+    [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr handle,ref Padding margins);
+    internal static bool Apply(Form form,bool dark){
+        int theme=dark?1:0,corners=2,material=3;
+        var handle=form.Handle;
+        DwmSetWindowAttribute(handle,20,ref theme,4);
+        DwmSetWindowAttribute(handle,33,ref corners,4);
+        var margins=new Padding(-1);
+        bool enabled=!SystemInformation.HighContrast&&
+            (int?)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","EnableTransparency",1)!=0;
+        bool glass=enabled&&DwmExtendFrameIntoClientArea(handle,ref margins)==0&&
+            (Tint(handle,dark)||DwmSetWindowAttribute(handle,38,ref material,4)==0);
+        form.BackColor=glass?Color.Black:(dark?Color.FromArgb(29,35,46):Color.FromArgb(240,243,247));
+        form.Invalidate(true);
+        return glass;
+    }
+}
 static class Host {
     [DllImport("user32")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32")] internal static extern IntPtr FindWindow(string cls,string title);
@@ -29,7 +60,7 @@ static class Host {
     [DllImport("user32")] internal static extern int SetWindowRgn(IntPtr handle,IntPtr region,bool draw);
     internal struct RECT{public int left,top,right,bottom;}
     internal static Stream Resource(string key)=>Assembly.GetExecutingAssembly().GetManifestResourceStream(key);
-#if QUOTA_DIAGNOSTICS
+#if QUOTA_DIAGNOSTICS || GLASS_PROBE
     internal static readonly bool Check=true;
     internal static string Report=>Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"check.txt");
     internal static void Log(string s){if(Check)File.AppendAllText(Report,s+Environment.NewLine);}
@@ -95,27 +126,83 @@ internal sealed class Strip:Form {
         return x;
     }
     internal bool night;
+    delegate bool WindowVisitor(IntPtr window,IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowVisitor visitor,IntPtr data);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
+    // Explorer can move its own topmost taskbar in front of a topmost form.
+    // Only repair an observed occlusion. Never activate or reposition Explorer.
+    internal bool BehindTaskbar(IntPtr bar){
+        var self=Handle;
+        bool behind=false;
+        EnumWindows((window,data)=>{
+            if(window==bar)behind=true;
+            return window!=self&&!behind;
+        },IntPtr.Zero);
+        return behind;
+    }
+    internal void KeepAboveTaskbar(IntPtr bar){
+        if(!Visible||!BehindTaskbar(bar))return;
+        const uint preserve=0x0001|0x0002|0x0010|0x0200; // no size, move, activation or owner change
+        SetWindowPos(Handle,new IntPtr(-1),0,0,0,0,preserve);
+    }
     protected override bool ShowWithoutActivation=>true;
-    protected override CreateParams CreateParams {get{var c=base.CreateParams;c.ExStyle|=0x08000080;return c;}}
+    protected override CreateParams CreateParams {get{var c=base.CreateParams;c.ExStyle|=0x08080080;return c;}}
     public Strip(){
         FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
-        DoubleBuffered=true;Cursor=Cursors.Hand;BackColor=Color.Magenta;TransparencyKey=BackColor;
+        Cursor=Cursors.Hand;
         foreach(string name in logos)using(var source=Host.Resource(name+".png"))using(var bitmap=new Bitmap(source))pics.Add(new Bitmap(bitmap));
     }
     protected override void Dispose(bool d){if(d)foreach(var p in pics)p.Dispose();base.Dispose(d);}
-    protected override void OnPaint(PaintEventArgs e){
-        var g=e.Graphics;g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-        using(var font=new Font("Segoe UI",14*scale,FontStyle.Bold,GraphicsUnit.Pixel)){
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("user32.dll",SetLastError=true)] static extern bool UpdateLayeredWindow(IntPtr window,IntPtr dest,ref Point position,ref Size size,IntPtr src,ref Point origin,uint key,ref uint blend,uint flags);
+    internal Bitmap Frame(){
+        var bitmap=new Bitmap(Width,Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using(var g=Graphics.FromImage(bitmap))
+        using(var font=new Font("Segoe UI",14*scale,FontStyle.Bold,GraphicsUnit.Pixel))
+        using(var format=new StringFormat(StringFormat.GenericTypographic){LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap})
+        using(var text=new SolidBrush(night?Color.White:Color.FromArgb(25,39,58)))
+        using(var link=new SolidBrush(night?Color.LightSkyBlue:Color.FromArgb(0,86,183))){
+            g.Clear(Color.Transparent);
+            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode=PixelOffsetMode.HighQuality;
             int size=(int)(21*scale);
             for(int i=0;i<shown.Count;i++){
                 int x=slots[i].X+3,slot=slots[i].Width;
                 var item=shown[i];
                 if(item.Item1<0){
-                    TextRenderer.DrawText(g,item.Item2,font,slots[i],night?Color.LightSkyBlue:Color.FromArgb(0,86,183),TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPadding);
+                    format.Alignment=StringAlignment.Center;
+                    g.DrawString(item.Item2,font,link,slots[i],format);
                     continue;
                 }
                 g.DrawImage(pics[item.Item1],x,(Height-size)/2,size,size);
-                TextRenderer.DrawText(g,item.Item2,font,new Rectangle(x+size+2,0,slot-size-3,Height),night?Color.White:Color.FromArgb(25,39,58),TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.NoPadding);
+                format.Alignment=StringAlignment.Near;
+                g.DrawString(item.Item2,font,text,new RectangleF(x+size+3,0,slot-size-6,Height),format);
+            }
+        }
+        return bitmap;
+    }
+    string lastFrame;
+    internal void Present(){
+        string key=Bounds.ToString()+scale+night+String.Join(",",shown.Select(i=>i.Item1+":"+i.Item2));
+        if(Visible&&key==lastFrame)return;
+        using(var frame=Frame()){
+            var target=Location;var size=Size;var origin=Point.Empty;
+            uint blend=0x01ff0000; // AC_SRC_OVER, full opacity, per-pixel source alpha
+            var dc=CreateCompatibleDC(IntPtr.Zero);
+            var dib=IntPtr.Zero;var previous=IntPtr.Zero;
+            try{
+                dib=frame.GetHbitmap(Color.FromArgb(0));previous=SelectObject(dc,dib);
+                if(!UpdateLayeredWindow(Handle,IntPtr.Zero,ref target,ref size,dc,ref origin,0,ref blend,2))
+                    throw new System.ComponentModel.Win32Exception();
+                lastFrame=key;
+            }finally{
+                if(previous!=IntPtr.Zero)SelectObject(dc,previous);
+                if(dib!=IntPtr.Zero)DeleteObject(dib);
+                DeleteDC(dc);
             }
         }
     }
@@ -144,7 +231,7 @@ internal sealed class Strip:Form {
         }catch{return Rectangle.Empty;}
     }
 }
-internal sealed class Popup:Form {
+internal sealed partial class Popup:Form {
     readonly WebView2 web=new WebView2();
     readonly Strip stripForm=new Strip();
     readonly Timer timer=new Timer{Interval=1500};
@@ -163,7 +250,7 @@ internal sealed class Popup:Form {
     internal Popup(){
         Text="Qrow · AI 额度";ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
         AutoScaleMode=AutoScaleMode.None;TopMost=!Host.Check;BackColor=Color.FromArgb(240,246,253);
-        Bounds=new Rectangle(-9000,-9000,410,315);Opacity=0;
+        Bounds=new Rectangle(-9000,-9000,410,315);
         if(!Host.Check){
             LocalData.Prepare(LocalData.Folder);
             try{
@@ -176,7 +263,7 @@ internal sealed class Popup:Form {
                 foreach(var line in lines)Option(line,false);
             }catch{tray.Text="Qrow · 未能读取本机偏好";}
         }
-        web.Dock=DockStyle.Fill;web.DefaultBackgroundColor=BackColor;Controls.Add(web);
+        web.Dock=DockStyle.Fill;web.DefaultBackgroundColor=Color.Transparent;Controls.Add(web);
         Shown+=Start;
         Deactivate+=(s,e)=>{if(!Host.Check&&ready&&Visible&&!closing&&!authorizing)Collapse();};
         stripForm.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Left)OpenPanel(stripForm.Hit(e.Location));};
@@ -243,7 +330,12 @@ internal sealed class Popup:Form {
                 if(e.Source!="about:blank"){Host.Log("Unexpected message origin");return;}
                 try{MessageFromPage(e.TryGetWebMessageAsString());}catch(ArgumentException){}
             };
+#if GLASS_PROBE
+            items=new[]{new Provider(0,"Codex","",true){plan="Pro 100",rows={new Bucket{group="Codex",period="每周",left=38,reset=Readers.Now+86400}}}};
+            at=Readers.Now;
+#else
             RefreshData();timer.Start();
+#endif
             using(var r=new StreamReader(Host.Resource("panel.html")))core.NavigateToString(r.ReadToEnd());
         }catch(Exception e){if(!closing)Fail("WebView "+e.GetType().Name);}
     }
@@ -252,7 +344,7 @@ internal sealed class Popup:Form {
         if(a.Length<2||msg.Length>100||msg.Any(char.IsControl))return;
         switch(a[0]){
             case "used":used=a[1]=="1";break;
-            case "dark":dark=a[1]=="1";break;
+            case "dark":dark=a[1]=="1";if(ready)Backdrop.Apply(this,dark);break;
             case "strip":visibleStrip=a[1]=="1";break;
             case "interval":if(a[1]=="1"||a[1]=="5"||a[1]=="10"||a[1]=="15"){interval=int.Parse(a[1]);next=RefreshPolicy.Next(started,interval,items);}break;
             case "width":
@@ -275,7 +367,8 @@ internal sealed class Popup:Form {
         switch(msg){
             case "ready":
                 ready=true;Host.Log("readyMs="+uptime.ElapsedMilliseconds);Sync();
-                if(!Host.Check){Place();Opacity=1;Activate();}else{ResizeCheck();TryTest();}
+                Backdrop.Apply(this,dark);
+                if(!Host.Check){Place();Activate();}else{ResizeCheck();TryTest();}
                 break;
             case "hide":Collapse();break;
             case "refresh":RefreshData();break;
@@ -298,7 +391,7 @@ internal sealed class Popup:Form {
         if(authorizing||closing||!Visible||id>=items.Length)return;
         authorizing=true;
         try{
-            using(var dialog=new PlanDialog(id)){
+            using(var dialog=new PlanDialog(id,dark)){
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return;
             }
             // Ignore any pending result from credentials that were just replaced.
@@ -347,7 +440,7 @@ internal sealed class Popup:Form {
     void OpenPanel(int id=-1){
         if(!ready)return;
         CheckRefresh(true);
-        Place();Show();Opacity=1;Activate();Host.SetForegroundWindow(Handle);Send(new{kind="open",id});
+        Place();Show();Backdrop.Apply(this,dark);Activate();Host.SetForegroundWindow(Handle);Send(new{kind="open",id});
     }
     void Place(){
         var area=Screen.PrimaryScreen.WorkingArea;float s=ScaleFactor;
@@ -393,7 +486,8 @@ internal sealed class Popup:Form {
             if(stripWidth==0||Host.Check){stripForm.Hide();return;}
             stripForm.night=(int?)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme",1)==0;
             stripForm.Bounds=new Rectangle(gap.Left,gap.Top+(gap.Height-(int)(32*scale))/2,stripWidth,(int)(32*scale));
-            stripForm.Invalidate();if(!stripForm.Visible)stripForm.Show();
+            stripForm.Present();if(!stripForm.Visible)stripForm.Show();
+            stripForm.KeepAboveTaskbar(bar);
         }catch{if(!closing)stripForm.Hide();}finally{placing=false;}
     }
 #if QUOTA_DIAGNOSTICS

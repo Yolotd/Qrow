@@ -159,7 +159,7 @@ function App(){
   const stale=failure&&active===1
   return <GlassCard {...glass} className="shell details">
     <span className="dust" aria-hidden="true"/>
-    <div className="detailActions" role="group" aria-label="详情操作"><Action onClick={()=>go('settings')}><Icon n="gear"/>设置</Action><Action onClick={()=>go('about')}><Icon n="info"/>关于</Action><Tool icon="exit" name="退出预览" act={()=>setClosed(true)}/>{reload}</div>
+    <div className="detailActions" role="group" aria-label="详情操作">{!twin&&visible.length===1&&<Tool icon="back" name="返回总览" act={()=>go('home')}/>}<Action onClick={()=>go('settings')}><Icon n="gear"/>设置</Action><Action onClick={()=>go('about')}><Icon n="info"/>关于</Action><Tool icon="exit" name="退出预览" act={()=>setClosed(true)}/>{reload}</div>
     <div className="scroll data" key={active}>
      <section className="intro"><div><h2>{p.name}</h2><small>{p.plan} · {busy?'刷新中…':stale?'8 分钟前':'演示数据'}</small></div>{tabs}</section>
      {stale&&<div className="retry"><Icon n="warn"/>上次读数，查询超时<Action onClick={refresh}>{busy?'重试中':'重试'}</Action></div>}
@@ -172,7 +172,7 @@ function App(){
        </div>)}
      </section>)}
     </div>
-    <nav ref={nav} aria-label="切换平台">{!twin&&<Tool icon="back" name="返回总览" act={()=>go('home')}/>}
+    {visible.length>1&&<nav ref={nav} aria-label="切换平台" style={visible.length<=4?{paddingRight:'max(8px, calc(100% - '+(top.length*74+(twin?14:48))+'px))'}:undefined}>{!twin&&<Tool icon="back" name="返回总览" act={()=>go('home')}/>}
     <GlassTabs aria-label="平台" className="platformTabs" size="sm" value={String(active)} onValueChange={v=>turn(Number(v))}
      options={top.map(q=>({value:String(q.id),'aria-label':q.name,label:<span className="provider" title={q.name}>
       <Logo id={q.id}/><span className="tabName" data-name={['Codex','AG','Claude','Copilot','Cursor','Kimi','ZCode','MiniMax'][q.id]}/>
@@ -187,7 +187,7 @@ function App(){
        return <Action key={q.id} onClick={()=>turn(q.id)}><Logo id={q.id}/>{q.name}<span>{quota[1]}</span><b>{failure&&q.id===1?'≈ ':''}{val(quota)}%</b></Action>
       })}</div>
      </PopoverContent>
-    </Popover>}</nav>
+    </Popover>}</nav>}
    </GlassCard>
  }
  function other(){

@@ -1,7 +1,11 @@
 /* Native host sizes the whole WebView. No desktop capture or simulated taskbar. */
 html,body,#panel{margin:0;width:100%;height:100%;overflow:hidden}
-#panel .native{height:100%;width:100%;overflow:clip;justify-content:flex-end;background:radial-gradient(ellipse at 15% 90%,#71caff,transparent 63%),linear-gradient(144deg,#d2eaff,#a6d3ff 50%,#98aef9)}
-.dark #panel .native{background:radial-gradient(ellipse at 16% 90%,#265889,transparent 66%),linear-gradient(144deg,#4b5c74,#344e70 60%,#3e477a)}
+html,body,#panel,#panel .native{background:transparent}
+#panel .native{height:100%;width:100%;overflow:clip;justify-content:flex-end}
+/* The shell uses Windows desktop acrylic. The interactive controls keep their glass lenses. */
+#panel .native .quota-shell{background:rgba(255,255,255,.15)!important}
+.dark #panel .native .quota-shell{background:rgba(12,20,34,.34)!important}
+#panel .native .quota-shell>canvas{display:none}
 .native .frame{width:100%;max-width:100%;margin:0;flex:none;overflow:clip}
 .native .shell{height:100dvh;max-height:100dvh}
 .native .content{flex:1 1 auto}
@@ -44,7 +48,9 @@ html,body,#panel{margin:0;width:100%;height:100%;overflow:hidden}
 .native .platformTabs:has(button:nth-of-type(2):last-of-type){max-width:150px}
 .native .platformTabs:has(button:nth-of-type(3):last-of-type){max-width:224px}
 .native .platformTabs:has(button:nth-of-type(4):last-of-type){max-width:298px}
-.native nav{justify-content:center}
+.native nav{justify-content:flex-start}
+.native nav>.tool{flex:none}
+.native nav .moreBtn{margin-left:auto}
 .native .summary.monetary{grid-template-columns:minmax(0,1fr) auto 15px;height:auto;min-height:72px}
 .balances{display:grid;gap:1px;max-width:clamp(120px,45vw,185px);overflow-wrap:anywhere}
 .balance{font-size:20px;white-space:normal;overflow-wrap:anywhere;min-width:0}

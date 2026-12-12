@@ -117,8 +117,10 @@ function Connect({p,refresh}){
  </div>
 }
 function Details({p,visible,used,now,tabs,reload,status,go,turn,menu,setMenu,motion}){
+ const multiple=visible.length>1
  return <>
   <div className="detailActions" role="group" aria-label="详情操作">
+   {!multiple&&<Tool icon="back" name="返回总览" action="home" act={()=>go('home')}/>}
    <Action data-act="settings" onClick={()=>go('settings')}><Icon n="gear"/>设置</Action>
    <Action onClick={()=>go('about')}><Icon n="info"/>关于</Action>
    <Tool icon="exit" name="退出程序" act={()=>send('quit')}/>{reload}
@@ -138,7 +140,7 @@ function Details({p,visible,used,now,tabs,reload,status,go,turn,menu,setMenu,mot
     </section>)}
    </div>
   </div>
-  <PlatformNav {...{p,visible,used,now,motion,turn,menu,setMenu}} back={()=>go('home')}/>
+  {multiple&&<PlatformNav {...{p,visible,used,now,motion,turn,menu,setMenu}} back={()=>go('home')}/>}
  </>
 }
 
@@ -155,6 +157,7 @@ function App(){
  const lastHeight=useRef(0)
  const {items,busy,time,used,dark,interval,strip,width,motion,hidden}=data
  const visible=items.filter(q=>connected(q)&&!hidden.includes(q.id))
+ useLayoutEffect(()=>{if(visible.length<2)setMenu(false)},[visible.length])
  const p=items.find(q=>q.id===active)
  const go=value=>{setMenu(false);setPage(value)}
  const turn=id=>{setActive(id);go('detail')}
