@@ -20,8 +20,7 @@ internal sealed class Detection {
     public readonly string KimiDesktop, ZCodeDesktop, MiniDesktop;
     public readonly bool Bundled;
     public static string Pick(params string[] paths) {
-        return paths.FirstOrDefault(p=>!String.IsNullOrWhiteSpace(p) && !p.StartsWith(@"\\") &&
-            Path.IsPathRooted(p) && File.Exists(p));
+        return paths.FirstOrDefault(p=>LocalData.LocalPath(p)&&File.Exists(p));
     }
     static string Search(string file) {
         foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')) {

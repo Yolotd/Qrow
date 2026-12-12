@@ -35,10 +35,11 @@ internal sealed class Setup:Form {
             google.Text="已找到 Antigravity CLI，无需额外下载";google.Enabled=false;
         }
         start.Click+=async(s,e)=>await Run(false);
-        remove.Click+=async(s,e)=>{if(MessageBox.Show("卸载应用和随附组件？保留个人显示偏好及各平台的登录信息。","AI 额度",MessageBoxButtons.YesNo)==DialogResult.Yes)await Run(true);};
+        remove.Click+=async(s,e)=>{if(MessageBox.Show("卸载应用和随附组件？保留当前用户的加密授权、显示偏好及第三方登录。可先在「我的 AI」中断开本机授权。","AI 额度",MessageBoxButtons.YesNo)==DialogResult.Yes)await Run(true);};
         FormClosing+=(s,e)=>e.Cancel=active;
     }
     static void ValidateFolder(string path){
+        LocalData.Validate(path);
         string full=Path.GetFullPath(path);
         for(DirectoryInfo d=new DirectoryInfo(full);d!=null;d=d.Parent)
             if(d.Exists&&(d.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("不支持重定向安装目录");
@@ -59,8 +60,16 @@ internal sealed class Setup:Form {
         item.TargetPath=path;item.WorkingDirectory=target;item.Description="AI 额度";item.Save();
         Marshal.FinalReleaseComObject(item);Marshal.FinalReleaseComObject(shell);
     }
+    sealed class DownloadClient:WebClient {
+        protected override WebRequest GetWebRequest(Uri address){
+            var request=(HttpWebRequest)base.GetWebRequest(address);
+            request.AllowAutoRedirect=false;request.UseDefaultCredentials=false;
+            request.Timeout=30000;request.ReadWriteTimeout=60000;
+            return request;
+        }
+    }
     static void DownloadComponent(string part,string cached){
-        using(var client=new WebClient()){
+        using(var client=new DownloadClient()){
             var manifest=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(client.DownloadString(ManifestUrl));
             string url=manifest["url"] as string,hash=manifest["sha512"] as string;
             if(!System.Text.RegularExpressions.Regex.IsMatch(url??"", @"\Ahttps://storage\.googleapis\.com/antigravity-public/antigravity-cli/[0-9.-]+/windows-x64/cli_windows_x64\.exe\z")||
@@ -124,6 +133,7 @@ internal sealed class Setup:Form {
         }
     }
     [STAThread] static int Main(string[] args){
+        LocalData.Sanitize();
         if(args.Contains("--self-test")){
             string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"install-check-"+Guid.NewGuid().ToString("N"));
             string temp=Path.Combine(root,"应用 目录"),lnk=Path.Combine(root,"AI 额度.lnk");

@@ -24,7 +24,7 @@ function Test-PublicBytes([byte[]]$Data){
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Test-PublicBytes ([IO.File]::ReadAllBytes((Resolve-Path dist/AIQuota-Setup.exe).Path))
-foreach($name in 'AIQuota-win-x64.zip','AIQuota-source.zip'){
+foreach($name in 'AIQuota-win-x64.zip','AIQuota-source.zip','AIQuota-Tester.zip'){
     $zip=[IO.Compression.ZipFile]::OpenRead((Resolve-Path "dist/$name").Path)
     try{
         foreach($entry in $zip.Entries){

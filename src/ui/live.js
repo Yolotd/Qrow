@@ -54,17 +54,17 @@ function all(){
 function portals(p){
  const labels=regionLabels[p.id];
  if(!labels)return '';
- return '<div class="portals">'+labels.map((name,i)=>button('region:'+((p.id-8)*2+i),esc(name)+' ↗','ghost')).join('')+'</div>';
+ return '<div class="portals">'+labels.map((name,i)=>button('region:'+((p.id-8)*2+i),esc(name)+' ↗','ghost')).join('')+button('authorize:'+p.id,'本机授权','ghost authorize')+'</div>';
 }
 function detail(p){
  const help=!p.rows.length?'<p class="reason">'+esc(p.note)+'</p>':'';
  const get=(!p.detected||p.id===1&&p.via.includes('缺少')||[2,3].includes(p.id)&&p.note.includes('需要'))&&p.id!==7;
  return '<div class="explain"><div class="check"><span>'+esc(p.via)+'</span><span class="'+(p.detected?'yes':'')+'">'+(p.rows.length?'已连接':p.detected?'已识别':'未识别')+'</span></div>'+help+
- (regionLabels[p.id]?portals(p)+'<p class="fine">国内与海外账号独立。仅打开官方控制台不会授予查询权限，接入方式见随附说明。</p>':get?button('link:'+p.id,'官方安装指引 ↗','primary wide'):'')+
+ (regionLabels[p.id]?portals(p)+'<p class="fine">国内与海外分别授权。查询密钥仅加密保存在当前 Windows 账户。</p>':get?button('link:'+p.id,'官方安装指引 ↗','primary wide'):'')+
  '<div class="live-tools">'+button('refresh','重新检测','ghost')+(p.rows.length?button('home','返回额度','primary'):'')+'</div></div>';
 }
 function settings(){
- return '<div class="explain"><div class="check">天气旁显示额度'+button('strip',strip?'已开启':'已关闭','ghost')+'</div><div class="check">自动刷新'+button('interval',interval+' 分钟','ghost')+'</div><p class="fine">仅在任务栏有空间时显示。右键托盘图标可退出。点击额度行可选择任务栏显示的周期。</p><div class="live-tools">'+button('all','管理 AI','ghost')+button('refresh','重新检测','ghost')+button('quit','退出程序','ghost')+'</div></div>';
+ return '<div class="explain"><div class="check">天气旁显示额度'+button('strip',strip?'已开启':'已关闭','ghost')+'</div><div class="check">自动刷新'+button('interval',interval+' 分钟','ghost')+'</div><p class="fine">额度由本机向对应服务商查询，仅在内存中显示。显示偏好加密保存在当前 Windows 用户目录，不跨设备同步。</p><div class="live-tools">'+button('all','管理 AI','ghost')+button('refresh','重新检测','ghost')+button('quit','退出程序','ghost')+'</div></div>';
 }
 function render(replay=false,from=[]){
  document.documentElement.classList.toggle('dark',dark);
@@ -102,7 +102,7 @@ document.addEventListener('click',e=>{
  else if(act==='back')back();
  else if(['all','settings','home'].includes(act))go(act);
  else if(act==='refresh'){if(!busy)send('refresh')}
- else if(act==='link'||act==='region'||act==='quit')send(el.dataset.act);
+ else if(act==='link'||act==='region'||act==='authorize'||act==='quit')send(el.dataset.act);
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')back()});
 window.receive=m=>{
@@ -120,11 +120,11 @@ window.receive=m=>{
   return;
  }
  const prior=new Map([...panel.querySelectorAll('.rail')].map(el=>[el.closest('.summary').dataset.act,Number(el.dataset.current??el.dataset.n)]));
- const initial=!last;
+ const initial=!last&&!items.some(p=>p.rows.length);
  items=m.items;busy=m.busy;last=m.time;dark=m.dark;strip=m.strip;used=m.used;chosen=m.chosen;interval=m.interval;
  if(!items[active]&&['windows','info'].includes(screenName))screenName='home';
  const values=screenName==='home'?items.filter(x=>x.rows.length).map(x=>prior.get('windows:'+x.id)):[];
- render(initial&&!busy,values);
+ render(initial&&items.some(p=>p.rows.length),values);
 };
 host?.addEventListener('message',e=>window.receive(e.data));
 setInterval(()=>{if(!panel.hidden)for(const el of panel.querySelectorAll('[data-t]')){

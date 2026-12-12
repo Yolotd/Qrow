@@ -40,9 +40,6 @@ internal sealed class Provider {
     }
 }
 internal static partial class Readers {
-    static void CheckGoogle(string path){
-        if(!Publisher.Google(path))throw new InvalidDataException();
-    }
     public static long Now=>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     public static string Json(object o)=>new JavaScriptSerializer().Serialize(o);
     static object Parse(string json)=>new JavaScriptSerializer().DeserializeObject(json);
@@ -231,10 +228,21 @@ internal static partial class Readers {
             }
         }finally{psi.Arguments=args;}
     }
-    static async Task Read(Provider p,string path,string args,Action<Provider,string> parse,bool check=false){
+    internal static void FilterEnvironment(ProcessStartInfo psi){
+        foreach(string key in psi.EnvironmentVariables.Keys.Cast<string>().ToArray()){
+            if(Regex.IsMatch(key,@"(?i)(?:_KEY|_TOKEN|_PASSWORD|_SECRET|_CREDENTIALS|_AUTH_TOKEN)$|^(?:AIQUOTA_|NODE_OPTIONS$|NODE_PATH$|PYTHONPATH$|CODEX_HOME$|CLAUDE_CONFIG_DIR$|GH_CONFIG_DIR$|GROK_HOME$|AGY_HOME$|ANTHROPIC_BASE_URL$|OPENAI_BASE_URL$)"))
+                psi.EnvironmentVariables.Remove(key);
+        }
+    }
+    static async Task Read(Provider p,string path,string args,Action<Provider,string> parse){
         if(path==null)return;
         try{
-            if(check)CheckGoogle(path);
+            if(!LocalData.LocalPath(path))throw new InvalidDataException();
+            using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+            if(!Publisher.Allowed(p.id,path,args)){
+                p.note=p.id==10?"MiniMax CLI 尚未获本机信任，见接入说明":"未能确认官方签名，已跳过查询";
+                return;
+            }
             var psi=new ProcessStartInfo(path,args){CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardInput=true,RedirectStandardError=true,
                 StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8,WorkingDirectory=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)};
             psi.EnvironmentVariables["AGY_CLI_DISABLE_AUTO_UPDATE"]="1";
@@ -245,7 +253,7 @@ internal static partial class Readers {
                 psi.EnvironmentVariables["DISABLE_AUTOUPDATER"]="1";
                 psi.EnvironmentVariables["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]="1";
             }
-            foreach(var route in Routes)psi.EnvironmentVariables.Remove(route.Variable);
+            FilterEnvironment(psi);
             if(!await Supports(psi,p.id)){p.note="当前客户端未提供此查询方式";return;}
             using(var child=Process.Start(psi)){
                 try{
@@ -259,16 +267,17 @@ internal static partial class Readers {
                 }
             }
             if(p.rows.Count==0&&p.note=="")p.note="未返回可显示的额度窗口";
+            }
         }catch(InvalidDataException){p.note="组件校验失败，请重新获取官方组件";}
         catch(Exception){p.note="读取失败，请检查客户端版本及登录状态";}
     }
     static async Task ReadGoogle(Provider p,Detection d){
-        await Read(p,d.Agy,"usage --json",Google,true);
-        if(p.rows.Count!=0||d.FallbackAgy==null||!(p.note=="当前客户端未提供此查询方式"||p.note.StartsWith("读取失败")||p.note=="未返回可显示的额度窗口"))return;
+        await Read(p,d.Agy,"usage --json",Google);
+        if(p.rows.Count!=0||d.FallbackAgy==null||!(p.note.StartsWith("未能确认官方签名")||p.note=="当前客户端未提供此查询方式"||p.note.StartsWith("读取失败")||p.note=="未返回可显示的额度窗口"))return;
         p.note="";p.via="官方 CLI · 备用组件";
-        await Read(p,d.FallbackAgy,"usage --json",Google,true);
+        await Read(p,d.FallbackAgy,"usage --json",Google);
     }
-    public static async Task<Provider[]> Collect() {
+    public static async Task<Provider[]> Collect(IProgress<Provider[]> progress=null) {
         var d=new Detection();
         var all=new[]{
             new Provider(0,"Codex","Codex App Server",d.Codex!=null,d.Codex==null?"未找到可用的 Codex 命令行程序":"","https://openai.com/codex/"),
@@ -282,14 +291,27 @@ internal static partial class Readers {
             Plan(8,"Kimi Code",d.KimiDesktop),
             Plan(9,"智谱 ZCode",d.ZCodeDesktop),
             Plan(10,"MiniMax Code",d.MiniDesktop,d.Mmx!=null)};
-        await Task.WhenAll(
-            QueryPlan(all[8],d),QueryPlan(all[9],d),QueryPlan(all[10],d),
-            Task.Run(()=>Read(all[2],d.ClaudeCli,"-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --tools \"\" --disable-slash-commands --setting-sources \"\"",ClaudeUsage)),
-            Task.Run(()=>Read(all[0],d.Codex,"app-server --listen stdio://",OpenAI)),
-            Task.Run(()=>ReadGoogle(all[1],d)),
-            Task.Run(()=>Read(all[3],d.Gh,"api --hostname github.com /copilot_internal/user",Github)),
-            Task.Run(()=>Read(all[6],d.Grok,"usage --json",GrokUsage)));
-        foreach(var p in all)p.OrderWindows();
+        // Expose only finished providers to the UI. Do not share rows still being mutated.
+        var preview=all.Select(p=>new Provider(p.id,p.name,p.via,p.detected,p.note==""?"正在查询…":p.note,p.action)).ToArray();
+        var tasks=new Dictionary<int,Task>{
+            [8]=Task.Run(()=>QueryPlan(all[8],d)),[9]=Task.Run(()=>QueryPlan(all[9],d)),[10]=Task.Run(()=>QueryPlan(all[10],d)),
+            [2]=Task.Run(()=>Read(all[2],d.ClaudeCli,"-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --tools \"\" --disable-slash-commands --setting-sources \"\"",ClaudeUsage)),
+            [0]=Task.Run(()=>Read(all[0],d.Codex,"app-server --listen stdio://",OpenAI)),
+            [1]=Task.Run(()=>ReadGoogle(all[1],d)),
+            [3]=Task.Run(()=>Read(all[3],d.Gh,"api --hostname github.com /copilot_internal/user",Github)),
+            [6]=Task.Run(()=>Read(all[6],d.Grok,"usage --json",GrokUsage))
+        };
+        while(tasks.Count>0){
+            await Task.WhenAny(tasks.Values);
+            bool changed=false;
+            foreach(var id in tasks.Where(t=>t.Value.IsCompleted).Select(t=>t.Key).ToArray()){
+                var p=all[id];
+                try{await tasks[id];}catch{p.rows.Clear();p.note="查询失败，请检查授权";}
+                p.OrderWindows();preview[id]=p;tasks.Remove(id);
+                changed|=p.rows.Count>0;
+            }
+            if(changed&&tasks.Count>0)progress?.Report(preview.ToArray());
+        }
         return all;
     }
 }

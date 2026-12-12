@@ -26,7 +26,22 @@ internal static class Publisher {
     }
     [DllImport("wintrust.dll",ExactSpelling=true)]
     static extern int WinVerifyTrust(IntPtr owner,ref Guid action,ref TrustData data);
-    internal static bool Google(string path) {
+    internal static bool Google(string path)=>SignedBy(path,"Google LLC");
+    internal static bool Allowed(int id,string path,string args){
+        switch(id){
+            case 0:return SignedBy(path,"OpenAI OpCo, LLC","OpenAI, L.L.C.","OpenAI, LLC");
+            case 1:return Google(path);
+            case 2:return SignedBy(path,"Anthropic, PBC");
+            case 3:return SignedBy(path,"GitHub, Inc.");
+            case 6:return SignedBy(path,"X Corp.","X.AI Corp.");
+            case 10:
+                // The npm script is not covered by node.exe's signature.
+                if(Environment.GetEnvironmentVariable("AIQUOTA_TRUST_MMX_CLI",EnvironmentVariableTarget.User)!="1")return false;
+                return !args.StartsWith("\"")||SignedBy(path,"OpenJS Foundation","Node.js Foundation");
+            default:return false;
+        }
+    }
+    internal static bool SignedBy(string path,params string[] publishers) {
         if(!File.Exists(path))return false;
         try{
             using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
@@ -39,7 +54,7 @@ internal static class Publisher {
                     try{
                         if(WinVerifyTrust(new IntPtr(-1),ref policy,ref data)!=0)return false;
                         using(var cert=new X509Certificate2(X509Certificate.CreateFromSignedFile(path))){
-                            return cert.GetNameInfo(X509NameType.SimpleName,false)=="Google LLC";
+                            return Array.Exists(publishers,p=>String.Equals(p,cert.GetNameInfo(X509NameType.SimpleName,false),StringComparison.OrdinalIgnoreCase));
                         }
                     }finally{
                         data.Action=2;

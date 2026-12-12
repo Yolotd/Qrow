@@ -90,7 +90,7 @@ class Probe {
         if(!args.Contains("--live"))return;
         var timer=Stopwatch.StartNew();
         var result=Readers.Collect().GetAwaiter().GetResult();
-        Console.WriteLine(Readers.Json(result));
+        foreach(var item in result)Console.WriteLine(item.name+" windows="+item.rows.Count+" "+item.note);
         Console.WriteLine("ms "+timer.ElapsedMilliseconds);
     }
 }

@@ -1,0 +1,105 @@
+using System;
+using System.IO;
+using System.Text;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+
+namespace Quota {
+// No quota snapshots, response bodies or account metadata belong in this store.
+internal static class LocalData {
+    internal static string Root=>Path.Combine(Detection.Local,"AIQuotaWin");
+    internal static string Folder=>Path.Combine(Root,"Private");
+    static SecurityIdentifier User {get{using(var identity=WindowsIdentity.GetCurrent())return identity.User;}}
+    internal static bool LocalPath(string path){
+        try{
+            return !string.IsNullOrEmpty(path)&&path.Length>=3&&path[1]==':'&&path[2]=='\\'&&
+                new DriveInfo(path.Substring(0,3)).DriveType==DriveType.Fixed;
+        }catch{return false;}
+    }
+    internal static void Validate(string path){
+        if(!LocalPath(path))throw new IOException("A local user profile is required");
+        for(var d=new DirectoryInfo(path);d!=null;d=d.Parent){
+            try{if((File.GetAttributes(d.FullName)&FileAttributes.ReparsePoint)!=0)throw new IOException("Redirected path");}
+            catch(DirectoryNotFoundException){}
+            catch(FileNotFoundException){}
+        }
+    }
+    internal static void Prepare(string folder){
+        Validate(folder);
+        var security=new DirectorySecurity();
+        security.SetAccessRuleProtection(true,false);
+        var user=User;
+        foreach(var sid in new[]{user,new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null)})
+            security.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
+        Directory.CreateDirectory(folder,security);
+        Validate(folder);
+        var existing=Directory.GetAccessControl(folder);
+        if(!user.Equals(existing.GetOwner(typeof(SecurityIdentifier))))throw new UnauthorizedAccessException();
+        if(!existing.AreAccessRulesProtected||existing.GetSecurityDescriptorSddlForm(AccessControlSections.Access)!=security.GetSecurityDescriptorSddlForm(AccessControlSections.Access))
+            Directory.SetAccessControl(folder,security);
+    }
+    internal static byte[] Protect(string name,string value){
+        var bytes=Encoding.UTF8.GetBytes(value);
+        try{return ProtectedData.Protect(bytes,Encoding.UTF8.GetBytes("AIQuotaWin/v1/"+name),DataProtectionScope.CurrentUser);}
+        finally{Array.Clear(bytes,0,bytes.Length);}
+    }
+    internal static string Decode(string name,byte[] bytes){
+        var plain=ProtectedData.Unprotect(bytes,Encoding.UTF8.GetBytes("AIQuotaWin/v1/"+name),DataProtectionScope.CurrentUser);
+        try{return Encoding.UTF8.GetString(plain);}
+        finally{Array.Clear(plain,0,plain.Length);}
+    }
+    internal static void Save(string folder,string value){
+        Write(folder,"appearance",value);
+    }
+    static void Write(string folder,string name,string value){
+        Prepare(folder);
+        var file=Path.Combine(folder,name+".dat");
+        var temp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".tmp");
+        Validate(file);
+        try{
+            using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                var data=Protect(name,value);
+                f.Write(data,0,data.Length);f.Flush(true);
+            }
+            if(File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file);
+        }finally{if(File.Exists(temp))File.Delete(temp);}
+    }
+    internal static string[] Load(string folder){
+        var file=Path.Combine(folder,"appearance.dat");
+        Validate(file);
+        if(!File.Exists(file))return new string[0];
+        if(new FileInfo(file).Length>16384)throw new InvalidDataException();
+        return Decode("appearance",File.ReadAllBytes(file)).Split('\n');
+    }
+    internal static string ReadPlanKey(string folder,string name){
+        if(!Array.Exists(Readers.Routes,r=>r.Variable==name))throw new ArgumentException();
+        var file=Path.Combine(folder,name+".dat");
+        Validate(file);
+        if(!File.Exists(file))return null;
+        if(new FileInfo(file).Length>16384)throw new InvalidDataException();
+        return Decode(name,File.ReadAllBytes(file));
+    }
+    internal static void SetPlanKey(string folder,string name,string value){
+        if(!Array.Exists(Readers.Routes,r=>r.Variable==name))throw new ArgumentException();
+        if(value==null){
+            var path=Path.Combine(folder,name+".dat");
+            Validate(path);File.Delete(path);return;
+        }
+        if(value.Length<8||value.Length>4096||Array.Exists(value.ToCharArray(),c=>c<33||c>126))throw new ArgumentException();
+        foreach(var other in Readers.Routes){
+            if(other.Variable==name)continue;
+            if(Readers.RegionConflict(value,ReadPlanKey(folder,other.Variable)))throw new InvalidOperationException();
+        }
+        Write(folder,name,value);
+    }
+    // Never propagate the app's authorization to web content, CLI tools or child browsers.
+    internal static void Sanitize(){
+        foreach(var r in Readers.Routes)Environment.SetEnvironmentVariable(r.Variable,null);
+        foreach(var v in new[]{"WEBVIEW2_USER_DATA_FOLDER","WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER","WEBVIEW2_BROWSER_EXECUTABLE_FOLDER","WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER"})
+            Environment.SetEnvironmentVariable(v,null);
+    }
+}
+}

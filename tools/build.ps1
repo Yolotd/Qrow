@@ -13,6 +13,7 @@ $csc="$($sdk.FullName)\Roslyn\bincore\csc.dll"
 $common=@('/nologo','/nostdlib+','/optimize+','/utf8output','/platform:x64','/langversion:latest','/codepage:65001')
 foreach($dll in 'mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Web.Extensions','System.IO.Compression','System.IO.Compression.FileSystem','System.Xml','Microsoft.CSharp'){$common+="/r:$fx\$dll.dll"}
 $wv=@()
+$common+="/r:$fx\System.Security.dll"
 foreach($dll in 'WindowsBase','UIAutomationTypes','UIAutomationClient'){$wv+="/r:$fx\WPF\$dll.dll"}
 Copy-Item 'src\assets\LICENSE-Lobe.txt' $dest -Force
 Copy-Item 'build\webview\NOTICE.txt' "$dest\WebView2-NOTICE.txt" -Force
@@ -23,19 +24,24 @@ foreach($dll in 'Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinFor
 Copy-Item 'build\webview\runtimes\win-x64\native\WebView2Loader.dll' $dest -Force
 Copy-Item 'src\ui\THIRD-PARTY-NOTICES.txt' $dest -Force
 Copy-Item 'docs\providers.md' $dest -Force
+Copy-Item 'SECURITY.md' $dest -Force
 if(Test-Path 'build\webview\LICENSE.txt'){Copy-Item 'build\webview\LICENSE.txt' "$dest\WebView2-LICENSE.txt" -Force}
 $assets=@('/resource:build\panel.html,panel.html')
 foreach($pic in Get-ChildItem src/assets -Filter *.png){$assets+="/resource:$($pic.FullName),$($pic.Name)"}
-$base=@('src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs')
+$base=@('src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs')
 dotnet $csc @common /target:exe "/out:build\Probe.exe" @base tests/Probe.cs
 if($LASTEXITCODE){throw 'Probe build failed'}
+dotnet $csc @common /target:exe "/out:build\PrivacyTests.exe" @base tests/Privacy.cs
+if($LASTEXITCODE){throw 'Privacy tests build failed'}
 if(!(Test-Path src/Host.cs)){return}
-dotnet $csc @common @wv @assets /target:winexe "/out:$dest\AIQuota.exe" @base src/Host.cs
+dotnet $csc @common @wv @assets /target:winexe "/out:$dest\AIQuota.exe" @base src/Host.cs src/PlanDialog.cs
 if($LASTEXITCODE){throw 'App build failed'}
+dotnet $csc @common @wv @assets /define:QUOTA_DIAGNOSTICS /target:winexe "/out:build\QuotaDiagnostics.exe" @base src/Host.cs src/PlanDialog.cs
+if($LASTEXITCODE){throw 'Diagnostics build failed'}
 & ./build/Probe.exe
 if($LASTEXITCODE){throw 'Reader tests failed'}
 # Explicit allowlist excludes optional provider binaries, local preferences and account test output.
-$files=@('AIQuota.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','providers.md')
+$files=@('AIQuota.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','providers.md','SECURITY.md')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipPath=Join-Path $PWD 'dist\AIQuota-win-x64.zip'
 $stream=[IO.File]::Open($zipPath,[IO.FileMode]::Create)
@@ -46,3 +52,12 @@ try{
 dotnet $csc @common /target:winexe "/out:dist\AIQuota-Setup.exe" "/resource:$zipPath,payload.zip" @base src/Setup.cs
 if($LASTEXITCODE){throw 'Setup build failed'}
 Get-FileHash dist/AIQuota-Setup.exe,dist/AIQuota-win-x64.zip | ForEach-Object {"$($_.Hash)  $([IO.Path]::GetFileName($_.Path))"} | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+$tester=[IO.File]::Open((Join-Path $PWD 'dist\AIQuota-Tester.zip'),[IO.FileMode]::Create)
+try{
+    $zip=[IO.Compression.ZipArchive]::new($tester,[IO.Compression.ZipArchiveMode]::Create)
+    try{
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path dist/AIQuota-Setup.exe).Path,'AIQuota-Setup.exe') | Out-Null
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path docs/testing.md).Path,'测试须知.txt') | Out-Null
+    }finally{$zip.Dispose()}
+}finally{$tester.Dispose()}
+Get-FileHash dist/AIQuota-Tester.zip | ForEach-Object {"$($_.Hash)  AIQuota-Tester.zip"} | Add-Content dist/SHA256SUMS.txt -Encoding ascii

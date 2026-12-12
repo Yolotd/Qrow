@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 namespace Quota {
 internal static partial class Readers {
     // Only credentials explicitly assigned to this app, never an editor's login database.
-    static string Config(string name) => Environment.GetEnvironmentVariable(name,EnvironmentVariableTarget.User)??Environment.GetEnvironmentVariable(name);
+    internal static string Config(string name) => LocalData.ReadPlanKey(LocalData.Folder,name);
     internal sealed class PlanRoute {
         internal readonly int Id;
         internal readonly string Label,Variable,Url,Console;
@@ -28,7 +28,7 @@ internal static partial class Readers {
         new PlanRoute(10,"MiniMax 海外","AIQUOTA_MINIMAX_GLOBAL_KEY","https://api.minimax.io/v1/token_plan/remains","https://platform.minimax.io/subscribe/token-plan")
     };
     static Provider Plan(int id,string name,string desktop,bool cli=false){
-        bool present=Routes.Any(r=>r.Id==id&&!string.IsNullOrWhiteSpace(Config(r.Variable)));
+        bool present=Routes.Any(r=>r.Id==id&&File.Exists(Path.Combine(LocalData.Folder,r.Variable+".dat")));
         string via=desktop!=null?name+" 桌面版":cli?"MiniMax CLI":"Coding Plan";
         string reason=desktop==null?"尚未连接编程套餐":"桌面版已安装，尚未连接套餐查询";
         return new Provider(id,name,via,present||desktop!=null||cli,present||cli?"":reason,Routes.First(r=>r.Id==id).Console);
@@ -56,7 +56,9 @@ internal static partial class Readers {
     }
     static async Task QueryPlan(Provider p,Detection d) {
         var routes=Routes.Where(r=>r.Id==p.id).ToArray();
-        var keys=routes.Select(r=>Config(r.Variable)?.Trim()).ToArray();
+        string[] keys;
+        try{keys=routes.Select(r=>Config(r.Variable)?.Trim()).ToArray();}
+        catch{p.note="无法解密本机授权，请在当前 Windows 账户重新连接";return;}
         if(RegionConflict(keys[0],keys[1])){p.note="两个地区配置了同一密钥，已暂停查询";return;}
         if(keys.All(string.IsNullOrEmpty)){
             if(p.id==10&&d.Mmx!=null){
@@ -76,6 +78,8 @@ internal static partial class Readers {
         try{
             if(key.Contains("\n")||key.Contains("\r")){p.note="套餐授权无效";return p;}
             var req=(HttpWebRequest)WebRequest.Create(route.Url);
+            req.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+            req.CookieContainer=null;
             req.AllowAutoRedirect=false;req.UseDefaultCredentials=false;
             req.Method="GET";req.Accept="application/json";req.Headers["Authorization"]=(route.Bearer?"Bearer ":"")+key;
             using(var timer=new System.Threading.Timer(_=>req.Abort(),null,15000,-1))

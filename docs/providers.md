@@ -12,20 +12,22 @@
 
 在「我的 AI」中点选服务，可分别打开两地的官方控制台。安装软件、登录桌面客户端、获得套餐查询权限是三个独立步骤。六条接口均已验证未授权响应，并用离线样例检查读数。真实付费订阅仍需验证。
 
-如需直接连接，请在 Windows 搜索「编辑账户的环境变量」，在用户变量中只为已订阅的地区配置下表对应的变量。值为该服务签发且具有套餐查询权限的密钥。重启本程序并刷新。无需输入额度。取消连接时删除对应变量并重启程序。环境变量可被同一用户的其他进程读取，请勿将密钥放进截图、命令行历史、仓库或问题反馈。
+需要独立 API 授权时，打开「我的 AI」，选择服务并点「本机授权」。在 Windows 原生窗口中选订阅地区，核对目标域名后使用该服务签发的套餐查询密钥。请尽量使用最小权限。密钥只在本机加密保存，刷新时用于对应服务商的查询。在相同窗口可断开该地区授权。切换地区会清空尚未保存的输入，已保存的密钥不会回显。官方客户端自动查询无需此步骤。请勿向测试组织者或开发者提供任何密钥。
 
-|服务|用户变量|只读 GET 地址|
+旧测试版的 AIQUOTA 密钥环境变量不再使用，也不会自动迁移或删除。请自行在 Windows 账户设置中移除旧变量。如有泄露风险，请在官方控制台撤销并换发。
+
+|服务|地区|只读 GET 地址|
 |---|---|---|
-|[Kimi 国内](https://www.kimi.com/resources/coding-plan)|`AIQUOTA_KIMI_KEY`|https://api.kimi.com/coding/v1/usages|
-|[Kimi 海外](https://www.kimi.ai/help/kimi-code/membership-guide)|`AIQUOTA_KIMI_GLOBAL_KEY`|https://api.kimi.ai/coding/v1/usages|
-|[智谱 BigModel](https://docs.bigmodel.cn/cn/coding-plan/extension/coding-tool-helper)|`AIQUOTA_GLM_KEY`|https://open.bigmodel.cn/api/monitor/usage/quota/limit|
-|[Z.ai 海外](https://z.ai/manage-apikey/subscription)|`AIQUOTA_ZAI_KEY`|https://api.z.ai/api/monitor/usage/quota/limit|
-|[MiniMax 国内](https://platform.minimax.cn/console/usage)|`AIQUOTA_MINIMAX_CN_KEY`|https://api.minimax.cn/v1/token_plan/remains|
-|[MiniMax 海外](https://platform.minimax.io/subscribe/token-plan)|`AIQUOTA_MINIMAX_GLOBAL_KEY`|https://api.minimax.io/v1/token_plan/remains|
+|[Kimi 国内](https://www.kimi.com/resources/coding-plan)|`国内`|https://api.kimi.com/coding/v1/usages|
+|[Kimi 海外](https://www.kimi.ai/help/kimi-code/membership-guide)|`海外`|https://api.kimi.ai/coding/v1/usages|
+|[智谱 BigModel](https://docs.bigmodel.cn/cn/coding-plan/extension/coding-tool-helper)|`国内`|https://open.bigmodel.cn/api/monitor/usage/quota/limit|
+|[Z.ai 海外](https://z.ai/manage-apikey/subscription)|`海外`|https://api.z.ai/api/monitor/usage/quota/limit|
+|[MiniMax 国内](https://platform.minimax.cn/console/usage)|`国内`|https://api.minimax.cn/v1/token_plan/remains|
+|[MiniMax 海外](https://platform.minimax.io/subscribe/token-plan)|`海外`|https://api.minimax.io/v1/token_plan/remains|
 
 - 两地可同时启用，首页每个平台仍显示一行。详情按地区分组。一个地区失败时，另一个仍可显示。查询拒绝重定向，失败后不会换区尝试。若同一平台两地密钥相同，暂停该平台查询。
 - Kimi 解析新旧结构的小时、周及月总池。智谱与 Z.ai 使用周期字段，MCP 单列。团队套餐尚未验证。
-- MiniMax 两地变量均未配置时尝试官方 `mmx quota show --output json`。仅读取明确的剩余比例，跳过含义不明的计数和无限量。地区地址参考 [MiniMax 官方 CLI](https://github.com/MiniMax-AI/cli/blob/95de8fee916b1f1ae1d96069b31b9d7be05ed391/src/client/endpoints.ts)。
+- MiniMax 优先使用分区授权。两地都没授权时，可选用本机官方 CLI。npm 脚本和独立 mmx 的来源无法仅靠签名确认，默认不执行。只有在确认安装来源和 PATH 均可信后，将当前用户变量 `AIQUOTA_TRUST_MMX_CLI` 设为 `1` 才会尝试 `mmx quota show --output json`。仅读取明确的剩余比例，跳过含义不明的计数和无限量。地区地址参考 [MiniMax 官方 CLI](https://github.com/MiniMax-AI/cli/blob/95de8fee916b1f1ae1d96069b31b9d7be05ed391/src/client/endpoints.ts)。
 - 检测依据是可用命令及实际响应字段。部分接口兼容性未经服务商承诺。阿里云百炼、火山方舟和百度千帆尚未接入。
 
 ## 参考清单

@@ -14,6 +14,8 @@ const payload={items,busy:false,time:Math.floor(Date.now()/1000),dark:false,used
  try{
  const page=await browser.newPage({viewport:{width:410,height:540}});
  const errors=[];
+ const external=[];
+ await page.route(/^https?:\/\//i,route=>{external.push(route.request().resourceType());return route.abort()});
  page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{
    window.messages=[];
@@ -34,13 +36,21 @@ const payload={items,busy:false,time:Math.floor(Date.now()/1000),dark:false,used
  await click('pin:9:0');assert.match(await page.locator('[data-act="windows:9"]').innerText(),/51/);
  await click('theme');assert.equal(await page.locator('html.dark').count(),1);
  await click('all');await click('info:1');await click('back');assert.equal(await page.locator('.device').count(),11);
- await click('info:9');assert.equal(await page.locator('.portals button').count(),2);
+ await click('info:9');assert.equal(await page.locator('.portals button').count(),3);
+ await click('authorize:9');assert.equal(await page.evaluate(()=>messages.includes('authorize:9')),true);
  await click('region:3');assert.equal(await page.evaluate(()=>messages.includes('region:3')),true);
  await click('back');
  await click('info:8');await click('region:1');
  assert.equal(await page.evaluate(()=>messages.includes('region:1')),true);
  assert.equal(await page.locator('input,form,textarea').count(),0);
  await click('home');
+ await click('settings');
+ assert.match(await page.locator('.content').innerText(),/当前 Windows 用户/);
+ await click('home');
+ await inject({...payload,busy:true,time:0,items:items.map(p=>p.id===1?{...p,rows:[]}:p)});
+ assert.equal(await page.locator('.summary').count(),2);
+ await inject(payload);
+ assert.equal(await page.locator('.summary').count(),3);
  for(const width of [410,360,320]){
     await page.setViewportSize({width,height:470});
     await check();await click('windows:1');await check();await click('back');
@@ -65,6 +75,7 @@ const payload={items,busy:false,time:Math.floor(Date.now()/1000),dark:false,used
  await page.emulateMedia({reducedMotion:'reduce'});await inject({kind:'hide'});await inject({kind:'open'});
  assert.equal(await page.locator('.quota-shell').evaluate(e=>getComputedStyle(e,'::after').animationName),'none');
  await inject({...payload,items:[]});assert.equal(await page.locator('.rail').count(),0);
- assert.deepEqual(errors,[]);console.log('Panel PASS: grouping, pin, regions, dark, navigation, 320/360/410px, 12 toggles, mid-refresh, 10 reopen cycles, reduced motion, empty state');
+ assert.deepEqual(external,[]);
+ assert.deepEqual(errors,[]);console.log('Panel PASS: no HTTP(S) page requests, progressive results, grouping, pin, regions, dark, navigation, 320/360/410px, 12 toggles, mid-refresh, 10 reopen cycles, reduced motion, empty state');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
