@@ -2,6 +2,7 @@ import {useState,useEffect,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {GlassCard} from '../src/ui/vendor/glass-card'
 import {GlassTabs} from '../src/ui/vendor/glass-tabs'
+import {GlassPopover,GlassPopoverTrigger,GlassPopoverContent,GlassPopoverTitle} from '../src/ui/vendor/glass-popover'
 
 const paths={
  back:'M14.5 5 7.5 12l7 7',next:'m9 5 7 7-7 7',down:'m5 9 7 7 7-7',
@@ -22,7 +23,7 @@ const providers=[
  ['Claude','Max',[['','5 小时',16,'32 分钟'],['','每周',43,'1 天 9 小时']]],
  ['Copilot','Pro',[['','每月',62,'12 天']]],
  ['Cursor','Pro',[['','每月',49,'9 天']]],
- ['Kimi Code','海外',[['','5 小时',81,'3 小时'],['','每周',55,'2 天']]],
+ ['Kimi Code','海外',[['','每周',55,'2 天'],['','每月',81,'12 天']]],
  ['智谱 ZCode','国内',[['','5 小时',56,'2 小时'],['','每周',72,'6 天']]],
  ['MiniMax','国内',[['','5 小时',39,'1 小时'],['','每周',22,'3 天']]]
 ].map(([name,plan,rows],id)=>({id,name,plan,rows}))
@@ -32,21 +33,46 @@ const Logo=({id})=><img className={'logo '+([3,4,5].includes(id)?'mono':'')} src
 const Mark=()=> <span className="mark"><i/><i/><i/></span>
 const Tool=({icon,name,act,cl=''})=><button className={'tool '+cl} aria-label={name} title={name} onClick={act}><Icon n={icon}/></button>
 const opts={borderColor:'#fff',borderWidth:1,borderAlpha:.78,refraction:.45,bendDepth:.48,light:.07,shadow:0,dispersion:.015,dark:{borderAlpha:.26,tintColor:'#111d32',tint:.88}}
+const frost={...opts,borderAlpha:.8,outlineAlpha:.12,refraction:.55,bendMode:'bezel',bendDepth:.086,rimShine:.78,light:.38,frostMix:1,frostEdge:.82,saturation:1.13,dispersion:.045,dark:{tintColor:'#101b34',tint:.7,borderAlpha:.38}}
+const materials=[
+ {name:'原版',tint:.88,blur:15,optics:opts},
+ {name:'磨砂',tint:.58,blur:31,optics:frost},
+ {name:'轻透',tint:.35,blur:19,optics:{...frost,frostEdge:.62,refraction:.72,dark:{...frost.dark,tint:.54}}}
+]
+function ReflectedLight(){
+ return <svg aria-hidden="true" className="ambient" viewBox="0 0 1440 960" preserveAspectRatio="none">
+  <defs>
+   <linearGradient id="haze" x2="1" y2=".4"><stop stopColor="#8ccff7"/><stop offset=".5" stopColor="#b4d3ff"/><stop offset="1" stopColor="#d4c8fb"/></linearGradient>
+   <linearGradient id="pearl" x1=".2" y1="0" x2=".65" y2="1"><stop stopColor="#fff" stopOpacity=".92"/><stop offset=".32" stopColor="#cee6ff" stopOpacity=".55"/><stop offset="1" stopColor="#408cd8" stopOpacity=".17"/></linearGradient>
+   <linearGradient id="iris" x1="0" y1="0" x2=".8" y2=".55"><stop stopColor="#bae9ff"/><stop offset=".47" stopColor="#6d99f2"/><stop offset=".81" stopColor="#8590f4"/><stop offset="1" stopColor="#d1b6ff"/></linearGradient>
+   <linearGradient id="ice" x1=".46" y1=".02" x2=".55" y2=".95"><stop stopColor="#bff5ff"/><stop offset=".34" stopColor="#6ec9ff"/><stop offset="1" stopColor="#5095e9"/></linearGradient>
+  </defs>
+  <path fill="url(#haze)" d="M0 0H1440V960H0Z"/>
+  <path fill="url(#pearl)" d="M0 0H1440V290C859 564 750 72 0 438Z"/>
+  <path fill="url(#iris)" d="M0 706C354 762 437 636 634 534C897 398 995 257 1185 218Q1349 178 1440 55V960H0Z"/>
+  <path fill="url(#pearl)" opacity=".84" d="M0 80C243 199 321 401 728 442S1239 759 1440 544V960H0Z"/>
+  <path fill="url(#ice)" d="M0 349C290 420 186 787 651 689S1170 491 1440 430V960H0Z"/>
+  <path fill="url(#pearl)" d="M0 550C223 609 262 847 633 765S1107 586 1440 538V960H0Z"/>
+  <path fill="url(#iris)" opacity=".87" d="M170 960C648 664 998 925 1440 644V960Z"/>
+ </svg>
+}
 function Rail({value,low,stale=false}){
  return <span className={'rail '+(stale?'stale':low?'low':'')} aria-hidden="true"><i style={{'--p':value/100}}/></span>
 }
 const percent=n=><>{n}<em>%</em></>
 function App(){
  const [active,setActive]=useState(1),[page,setPage]=useState('detail'),[both,setBoth]=useState(!singleTemplate)
+ const [material,setMaterial]=useState(1)
+ const {name:surface,...glass}=materials[material]
  const [size,setSize]=useState(0),[vw,setVw]=useState(innerWidth),[dark,setDark]=useState(false)
- const [mode,setMode]=useState('left'),[pins,setPins]=useState({}),[failure,setFailure]=useState(false)
+ const [mode,setMode]=useState('left'),[failure,setFailure]=useState(false)
  const [busy,setBusy]=useState(false),[stamp,setStamp]=useState('刚刚'),[menu,setMenu]=useState(false)
  const [enabled,setEnabled]=useState(providers.map(p=>p.id)),[closed,setClosed]=useState(false)
  const [motion,setMotion]=useState(!matchMedia('(prefers-reduced-motion: reduce)').matches)
  const dock=useRef(null),[space,setSpace]=useState(355)
  const width=Math.min(vw-26,size?widths[size]:vw>=900?410:vw>=726?336:vw>=590?260:vw>=440?410:vw>=366?336:260)
  const twin=both&&vw>=width*2+62
- const p=providers[active],left=mode==='left',val=r=>left?r[2]:100-r[2],pick=q=>q.rows[pins[q.id]??0]
+ const p=providers[active],left=mode==='left',val=r=>left?r[2]:100-r[2],pick=q=>q.rows.find(r=>r[1]==='5 小时')??q.rows.find(r=>r[1]==='每周')??q.rows[0]
  const visible=providers.filter(q=>enabled.includes(q.id))
  const turn=id=>{setClosed(false);setActive(id);setMenu(false);setPage('detail')}
  const go=x=>{setMenu(false);setPage(x);setClosed(false)}
@@ -59,7 +85,8 @@ function App(){
  const tabs=<GlassTabs aria-label="额度显示" size="sm" className="mode" value={mode} options={modes} onValueChange={setMode}/>
  const reload=<Tool icon="refresh" name={failure?'重新连接':'刷新额度'} act={refresh} cl={busy?'spin':''}/>
  function overview(){
-  return <GlassCard className="shell main" tint={.88} blur={15} optics={opts}>
+  return <GlassCard className="shell main" {...glass}>
+   <span className="dust" aria-hidden="true"/>
    <header><h1><Mark/>AI 额度</h1>{tabs}<Tool icon={dark?'sun':'moon'} name="切换主题" act={()=>setDark(!dark)}/><Tool icon="gear" name="显示设置" act={()=>go('settings')}/></header>
    <div className="list scroll">
     {visible.map(q=>{
@@ -81,28 +108,34 @@ function App(){
  if(!top.includes(p))top[top.length-1]=p
  function detail(){
   const stale=failure&&active===1
-  return <GlassCard tint={.88} blur={15} optics={opts} className="shell details">
+  return <GlassCard {...glass} className="shell details">
+    <span className="dust" aria-hidden="true"/>
     <nav aria-label="切换平台">{!twin&&<Tool icon="back" name="返回总览" act={()=>go('home')}/>}
     {top.map(q=><button key={q.id} onClick={()=>turn(q.id)} className="provider" title={q.name} aria-pressed={q===p}><Logo id={q.id}/><span>{['Codex','AG','Claude','Copilot','Cursor','Kimi','ZCode','MiniMax'][q.id]}</span><Rail value={val(pick(q))} low={pick(q)[2]<=20} stale={failure&&q.id===1}/></button>)}
-    {visible.length>tabCount&&<Tool icon="more" name="更多平台" act={()=>setMenu(!menu)}/>}</nav>
-    {menu&&<><button className="veil" aria-label="关闭菜单" onClick={()=>setMenu(false)}/><div className="pop scroll">{visible.map(q=><button key={q.id} onClick={()=>turn(q.id)}><Logo id={q.id}/>{q.name}<b>{val(pick(q))}%</b></button>)}</div></>}
+    {visible.length>tabCount&&<GlassPopover tempo="quick" open={menu} onOpenChange={setMenu}>
+     <GlassPopoverTrigger className="tool moreBtn" aria-label="更多平台"><Icon n="more"/></GlassPopoverTrigger>
+     <GlassPopoverContent over="edge" align="end" sideOffset={8} className="platformPopup">
+      <GlassPopoverTitle>全部平台</GlassPopoverTitle>
+      <div className="pop scroll">{visible.map(q=><button key={q.id} onClick={()=>turn(q.id)}><Logo id={q.id}/>{q.name}<b>{failure&&q.id===1?'≈ ':''}{val(pick(q))}%</b></button>)}</div>
+     </GlassPopoverContent>
+    </GlassPopover>}</nav>
     <div className="scroll data" key={active}>
      <section className="intro"><div><h2>{p.name}</h2><small>{p.plan} · {busy?'刷新中…':stale?'8 分钟前':stamp+'更新'}</small></div>{tabs}</section>
      {stale&&<div className="retry"><Icon n="warn"/>上次读数，查询超时<button onClick={refresh}>{busy?'重试中':'重试'}</button></div>}
      {[...new Set(p.rows.map(r=>r[0]))].map(group=><section key={group} className="block">
        {group&&<h3>{group}</h3>}
-       {p.rows.map((r,i)=>r[0]===group&&<button className={'periodrow '+(r===pick(p)?'pinned':'')} key={i} aria-pressed={r===pick(p)} title="将此周期显示在总览和任务栏" onClick={()=>setPins({...pins,[active]:i})}>
-        <span className="heading"><i className="radio"/>{r[1]}额度{r===pick(p)&&<small>任务栏</small>}<strong className={r[2]<=20?'low':''}>{stale?'≈ ':''}{percent(val(r))}</strong></span>
+       {p.rows.map((r,i)=>r[0]===group&&<div className={'periodrow '+(r===pick(p)?'primaryPeriod':'')} key={i}>
+        <span className="heading">{r[1]}额度<strong className={r[2]<=20?'low':''}>{stale?'≈ ':''}{percent(val(r))}</strong></span>
         <Rail value={val(r)} low={r[2]<=20} stale={stale}/>
         <span className="meta"><Icon n="clock"/>{stale?'等待重新连接':r[3]+'后重置'}</span>
-       </button>)}
+       </div>)}
      </section>)}
     </div>
     <footer><button onClick={()=>go('settings')}><Icon n="gear"/>设置</button><button onClick={()=>go('about')}><Icon n="info"/>关于</button><Tool icon="exit" name="退出预览" act={()=>setClosed(true)}/>{reload}</footer>
    </GlassCard>
  }
  function other(){
-  return <GlassCard tint={.88} optics={opts} className="shell other"><header><Tool icon="back" name="返回" act={dismiss}/><h1>{{settings:'显示设置',manage:'我的 AI',about:'关于'}[page]}</h1><button onClick={dismiss}>完成</button></header>
+  return <GlassCard {...glass} className="shell other"><span className="dust" aria-hidden="true"/><header><Tool icon="back" name="返回" act={dismiss}/><h1>{{settings:'显示设置',manage:'我的 AI',about:'关于'}[page]}</h1><button onClick={dismiss}>完成</button></header>
    <div className="scroll forms">
    {page==='manage'?<><p>选择显示在总览和任务栏的平台</p>{providers.map(q=><button key={q.id} disabled={visible.length===1&&enabled.includes(q.id)} onClick={()=>{if(enabled.includes(q.id)){const ids=enabled.filter(id=>id!==q.id);setEnabled(ids);if(active===q.id)setActive(ids[0])}else setEnabled([...enabled,q.id])}}><Logo id={q.id}/>{q.name}<span className={'switch '+(enabled.includes(q.id)?'on':'')}/></button>)}</>:page==='settings'?<>
     <p>弹窗宽度</p><div className="controls">{sizes.map((n,i)=><button key={n} aria-pressed={i===size} onClick={()=>setSize(i)}>{n}</button>)}</div>
@@ -115,9 +148,11 @@ function App(){
  }
  const showMain=twin||page==='home',showDetail=page==='detail'||(twin&&page==='home')
  const dockCount=space>=visible.length*63-2?visible.length:Math.max(0,Math.floor((space-36)/63))
- return <div className={'stage '+(!motion?'still ':'')+(twin?'paired':'single')} style={{'--w':width+'px'}}>
+ return <div className={'stage '+(!motion?'still ':'')+(twin?'paired':'single')} data-surface={surface} style={{'--w':width+'px'}}>
+  <ReflectedLight/>
   <div className="studio">
    <div className="wordmark"><Mark/>AI 额度<span>交互原型</span></div>
+   <div className="controls surface" aria-label="面板材质">{materials.map(({name},i)=><button key={i} onClick={()=>setMaterial(i)} aria-pressed={material===i}>{name}</button>)}</div>
    <div className="controls sizes" aria-label="宽度">{sizes.map((n,i)=><button key={i} onClick={()=>setSize(i)} aria-pressed={size===i}>{n}</button>)}</div>
    <div className="actions"><button aria-pressed={failure} onClick={()=>{if(!failure){setEnabled(a=>[...new Set([...a,1])]);turn(1)}setFailure(!failure)}}>{failure?'恢复连接':'模拟超时'}</button>
     <button disabled={vw<width*2+62} onClick={()=>{setBoth(!both);go(both?'home':'detail')}}>{twin?'单窗体验':'并排对照'}</button><Tool icon={dark?'sun':'moon'} name="预览主题" act={()=>setDark(!dark)}/></div>
@@ -128,7 +163,7 @@ function App(){
    {(showDetail||!['detail','home'].includes(page))&&<div className="frame"><div className="caption">{showDetail?'平台详情':page==='manage'?'平台管理':page==='about'?'关于':'偏好设置'}</div>{showDetail?detail():other()}</div>}
    </>}
   </main>
-  <div className="help">{closed?'点击任务栏图标重新打开':twin?'点左侧平台看详情，点右侧周期切换任务栏读数':'点任务栏图标查看对应平台，按 Esc 返回'}<span>示例数据</span></div>
+  <div className="help">{closed?'点击任务栏图标重新打开':twin?'点击平台查看详情，默认显示五小时额度，其次显示周额度':'点任务栏图标查看对应平台，按 Esc 返回'}<span>示例数据</span></div>
   <div className="taskbar">
    <div className="weather"><svg viewBox="0 0 32 32" width="30"><circle cx="20" cy="11" r="8" fill="#ffb935"/><path d="M7 26a6 6 0 1 1 1-12 8 8 0 0 1 15 2 5 5 0 1 1 1 10Z" fill="#70b5fb"/></svg><div>19°C<small>多云</small></div></div>
    <div className="dock" ref={dock}>{visible.slice(0,dockCount).map(q=><button className={q===p&&!closed&&showDetail?'hot':''} key={q.id} onClick={()=>turn(q.id)} title={q.name+' · '+pick(q)[1]+' · '+(left?'剩余':'已用')}>
