@@ -28,3 +28,197 @@ nav a{white-space:nowrap}
 @media(max-width:445px){nav{gap:12px;font-size:13px}}
 @media(max-width:365px){nav{gap:9px;font-size:12px}.repo svg{display:none}header .brand{gap:4px;font-size:20px}header .brand img{width:30px;height:30px}}
 @media(max-width:445px){.paneltop strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.detail~.row b{font-size:12px}.detail~.row strong{font-size:18px}}
+
+/* The cover renderer removes the website header and supplies its own composition. */
+.sky:has(header){
+  display:grid;position:relative;isolation:isolate;overflow:hidden;
+  grid-template-columns:min(43vw,580px) min(43vw,580px);
+  grid-template-rows:auto minmax(20px,1fr) auto auto minmax(64px,1.5fr);
+  justify-content:center;min-height:min(96svh,990px);background:#d9edff;
+}
+.sky:has(header)::before{
+  content:"";position:absolute;inset:-2%;z-index:-1;
+  background:url(silk.svg) center/100% 100%;transition:filter .58s;
+}
+.sky:has(header) .hero{display:contents}
+header.wrap{grid-column:1/-1;width:100%;height:94px}
+header~.hero .copy{grid-column:1;grid-row:3/5;align-self:center;padding:0}
+.copy h1 span{
+  background:linear-gradient(119deg,#126be0,#1347da 80%);color:transparent;background-clip:text;
+}
+.actions,#try{display:flex;align-items:center;gap:14px}
+.actions{gap:20px}
+.actions .cta,#try{position:relative;border-radius:17px;transition:transform .28s,box-shadow .28s}
+#try{gap:7px;font-size:16px;font-weight:600;height:56px;padding:0 16px;
+  box-shadow:0 4px 18px #24456d0e,inset 0 1px 1px #fffe,inset 0 -1px 1px #4c71a824;background:#fff7}
+#try:hover{background:#fffb;transform:translateY(-2px)}
+#try:active,.cta:active{transform:scale(.96)}
+.copy small{font-size:14px}
+header~.hero .showcase{grid-column:2;grid-row:3}
+header~.taskbar{
+  grid-column:2;grid-row:4;width:min(100%,510px);justify-self:center;padding:0 13px;
+  margin-top:17px;gap:8px;border-radius:18px;justify-content:space-around;
+  background:#f5faffaa;backdrop-filter:blur(24px) saturate(138%);
+  border:0;box-shadow:inset 0 1px 1px #fffc,0 8px 30px #0e329425;
+}
+header~.taskbar #chips{gap:3px;margin:0}
+header~.taskbar .system,header~.taskbar .start span{display:none}
+header~.taskbar .start{position:static;display:block}
+header~.taskbar .start svg{width:23px;height:23px}
+header~.taskbar #chips button{position:relative;transition:background .24s,box-shadow .25s,transform .23s}
+header~.taskbar #chips button:is(.active,.linked,:hover,:focus-visible){
+  background:#fffe;box-shadow:0 3px 12px #1b54a61c,inset 0 1px 2px #fff;transform:translateY(-2px);
+}
+header~.taskbar #chips button.active::after{
+  content:"";position:absolute;bottom:1px;width:17px;left:calc(50% - 8px);height:3px;
+  border-radius:99px;background:#086ddf;
+}
+header~.taskbar #chips button:active{transform:scale(.96)}
+.sky:has(header) .glass{
+  position:relative;isolation:isolate;
+  width:min(100%,420px);border:0;border-radius:23px;background:#f6fbff8f;
+  backdrop-filter:blur(26px) saturate(145%);
+  box-shadow:inset 0 2px 2px #fffb,inset 0 -1px 2px #ffffff6b,0 22px 56px #14377730,0 2px 9px #09357215;
+}
+.sky:has(header) .glass:before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;opacity:0;transition:opacity .5s;
+  background:radial-gradient(240px circle at var(--x,50%) var(--y,50%),#fff6,transparent);
+}
+.sky:has(header) .glass:hover:before{opacity:.8}
+@supports (mask-composite:exclude){
+  .sky:has(header) .glass:after{
+    content:"";position:absolute;pointer-events:none;inset:0;border-radius:inherit;padding:1.5px;
+    mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude;
+    background:linear-gradient(115deg,#fff2 20%,#fff 32%,#aeeeffcc 39%,#fff1 52%,#fff1 67%,#fff 80%,#fff1 95%) 0 50%/300% 100%;
+    animation:rim 11s ease-in-out infinite alternate;
+  }
+}
+@keyframes rim{to{background-position:100% 50%}}
+header~.hero .row{transition:background .24s}
+header~.hero .row.linked{background:var(--hover)}
+header~.hero .rail i:after{animation:progress 8.5s ease-in-out infinite}
+@keyframes progress{0%{transform:translateX(-100%)}65%,100%{transform:translateX(250%)}}
+header~.hero .primary b{font-size:16px}
+header~.hero .paneltop{padding:0 20px}
+header~.hero .panelend{padding:8px 20px}
+header~.hero .switch{box-shadow:inset 0 1px 3px #17254410,inset 0 -1px 1px #fff7}
+header~.hero .switch:before{box-shadow:inset 0 1px 2px #fffb,0 2px 6px #13459b27;
+  transition:transform .47s cubic-bezier(.16,.86,.22,1.18),scale .24s}
+header~.hero .switch:active:before{scale:1.13 .94}
+header~.hero .switch button{transition:color .3s}
+header~.hero :is(#theme,#back,#overview){transition:background .2s,box-shadow .25s,scale .2s}
+header~.hero :is(#theme,#back,#overview):hover{box-shadow:inset 0 1px 1px #fff9,0 2px 5px #16488115}
+header~.hero :is(#theme,#back,#overview):active{scale:.91}
+header~.hero .glass.night{
+  background:#112348bb;box-shadow:inset 0 1px 2px #fffa,0 16px 76px #0004;
+}
+header~.hero .glass.night:hover:before{opacity:.2}
+.sky:has(header,.glass) :is(.copy,.taskbar,header){transition:color .4s,background .4s}
+.sky:has(header .brand):has(.night)::before{filter:brightness(.34) saturate(1.35) hue-rotate(8deg)}
+.sky:has(header):has(.night) :is(header,header .brand,.copy,.copy h1,.copy p,.copy small){color:#f3f8ff}
+.sky:has(header):has(.night) .copy h1 span{background-image:linear-gradient(100deg,#a9edff,#85b8ff)}
+.sky:has(header):has(.night) :is(#try,.toplink){background:#ffffff1a}
+.sky:has(header):has(.night) .actions .cta{background:#f6fbff;color:#0b1629}
+.sky:has(header):has(.night) nav a:hover{color:#bbebff}
+header~.hero:has(.night)~.taskbar{background:#172948c4;color:#f8fcff}
+header~.hero:has(.night)~.taskbar #chips button:is(.active,.linked,:hover,:focus-visible){
+  background:#415b81;box-shadow:inset 0 1px 1px #fff4;
+}
+header~.hero:has(.night)~.taskbar #chips button.active:after{background:#7bccff}
+header~.hero:has(.night)~.taskbar .start svg{color:#7bccff}
+#support{position:relative}
+#support .logos{gap:10px 8px}
+.logos button{display:flex;gap:8px;align-items:center;padding:9px 12px;font-size:14px;font-weight:500;
+  border-radius:12px;background:#f3f6fb;transition:background .23s,box-shadow .23s}
+.logos button:hover,.logos button[aria-expanded=true]{background:#e3f1ff;box-shadow:inset 0 0 0 1px #1c74d635}
+#guide{position:absolute;z-index:3;max-width:min(294px,100%);padding:14px 16px 16px;
+  border-radius:18px;background:#eff6ffed;box-shadow:inset 0 1px 2px #fff,0 0 0 1px #3476c21c,0 12px 38px #16337326;
+  backdrop-filter:blur(18px);transform-origin:var(--origin)}
+#guide>div{display:flex;justify-content:space-between;align-items:center;gap:18px}
+#guide button{width:30px;height:30px;border-radius:50%;font-size:21px;line-height:1;color:#405371}
+#guide button:hover{background:#fff}
+#guide p{margin:6px 0 0;font-size:14px;color:#354d70}
+#download{border:0;position:relative;isolation:isolate;align-items:center;margin-bottom:46px}
+#download:before{content:"";position:absolute;inset:14px -4%;z-index:-1;
+ background:url(silk.svg) 100% 23% / 100% 167%;border-radius:32px}
+#download p{color:#223659}
+footer{gap:15px}
+@media(max-width:1110px){
+  .sky:has(header){grid-template-columns:45vw 47vw}
+  header~.taskbar #chips button{padding:0 7px}
+  .actions{gap:12px}
+}
+@media(max-width:980px){
+  header~.taskbar .start{display:none}
+  header~.taskbar .weather{font-size:11px}
+  header~.taskbar #chips button{padding:0 6px;font-size:13px}
+  .actions #try,.actions .cta{font-size:15px;height:52px;padding:0 14px}
+}
+@media(max-width:860px){
+  header~.taskbar .weather{display:none}
+  header~.hero .primary>small{display:none}
+}
+@media(max-width:760px){
+  .sky:has(header){grid-template-columns:min(92vw,520px);grid-template-rows:auto auto auto auto 52px}
+  header.wrap{grid-row:1;height:74px}
+  header~.hero .copy{grid-row:2;margin:46px 0 48px}
+  header~.hero .showcase{grid-column:1;grid-row:3}
+  header~.taskbar{grid-column:1;grid-row:4;width:min(100%,420px)}
+  .sky:has(header):before{background-size:156% 88%;background-position:48% bottom;
+    background-repeat:no-repeat;background-color:#f1faff;mask-image:linear-gradient(transparent 15%,#000 65%)}
+  .sky:has(header):has(.night){background:#1a3053}
+  .actions{justify-content:center}
+  .actions .cta{margin:0}
+  .copy small{font-size:13px}
+  .copy p{font-size:16px;margin-block:18px 26px}
+  #download{padding-inline:22px;gap:20px}
+  #download:before{inset:0;border-radius:22px}
+  #download p{font-size:13px}
+  #download .cta{font-size:15px}
+}
+@media(max-width:445px){
+  .actions{gap:10px}
+  .actions #try,.actions .cta{font-size:14px;gap:7px;padding:0 13px;height:48px}
+  header~.taskbar{padding-inline:5px}
+  header~.taskbar .weather{display:flex}
+  header~.taskbar .weather svg{width:28px}
+  header~.taskbar .weather span{display:none}
+  header~.taskbar #chips{gap:0}
+  header~.taskbar #chips button{padding:0 6px;gap:4px}
+  header~.hero .paneltop{padding-inline:12px}
+  header~.hero .primary b{font-size:15px}
+  header~.hero .primary small{font-size:11px}
+}
+@media(max-width:365px){
+  header~.taskbar .weather{display:none}
+  header~.taskbar #chips button{font-size:12px;padding:0 5px}
+  header~.hero .row .primary b{font-size:14px}
+  footer{font-size:12px;gap:8px}
+}
+@media(prefers-reduced-motion:reduce){
+  :root{scroll-behavior:auto}*,*:before,*:after{animation:none!important;transition:none!important}
+}
+/* Keep the taskbar stationary when a shorter detail replaces the overview. */
+header~.hero #screen{min-height:370px}
+header~.hero .detail{display:flex;align-items:center;gap:9px;padding:18px 12px 7px}
+header~.hero .detail img{width:25px;height:25px}
+header~.hero .detail strong{font-size:16px}
+
+header~.hero .row:not(button):hover{background:none}
+.sky:has(header):has(.night)::before{
+  background-image:linear-gradient(105deg,#071b36ea,#1427508c 46%,transparent 84%),url(silk.svg);
+  filter:brightness(.5) saturate(1.3);
+}
+body:has(.sky header):has(.night){background:#0e1b32;color:#f3f8ff}
+body:has(header):has(.night) :is(.section p,footer){color:#b9cce5}
+body:has(header):has(.night) :is(footer,.section+.section:not(#download),details+details){border-color:#263851}
+body:has(header):has(.night) .logos button{background:#192c46}
+body:has(header):has(.night) .logos button:is(:hover,[aria-expanded=true]){background:#2b4871}
+body:has(header):has(.night) :is(.logos img,#chips img){background:#f5faff;padding:2px;border-radius:6px}
+body:has(header):has(.night) #guide{background:#1d304ee8;box-shadow:inset 0 1px 2px #fff4,0 12px 38px #020e264d}
+body:has(header):has(.night) :is(#guide button,summary:after,footer .brand){color:#f2f8ff}
+body:has(header):has(.night) #guide button:hover{background:#fff2}
+body:has(header):has(.night) #download{color:#101b2e}
+body:has(header):has(.night) #download p{color:#223659}
+body:has(header):has(.night) footer a:hover{color:#99d7ff}

@@ -85,6 +85,21 @@ internal sealed class Detection {
         string suffix=@"vendor\x86_64-pc-windows-msvc\codex\codex.exe";
         return Pick(Path.Combine(modules,suffix),Path.Combine(modules,@"node_modules\@openai\codex-win32-x64",suffix));
     }
+    // WinGet portable packages can be present even when creation of the Links alias failed.
+    // Discovery is not a trust decision. Read() separately locks and verifies the executable.
+    internal static string ClaudePackage(string root){
+        try{
+            LocalData.Validate(root);
+            foreach(string dir in Directory.EnumerateDirectories(root,"Anthropic.ClaudeCode_*",SearchOption.TopDirectoryOnly)){
+                string file=Path.Combine(dir,"claude.exe");
+                try{
+                    LocalData.Validate(file);
+                    if(File.Exists(file))return file;
+                }catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        return null;
+    }
     public Detection(){
         Index();
         KimiDesktop=App("Kimi Code","Kimi Code.exe");
@@ -112,7 +127,10 @@ internal sealed class Detection {
         ClaudeCli=Pick(Path.Combine(Home,@".local\bin\claude.exe"),
             Path.Combine(Roaming,@"npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe"),
             Path.Combine(Roaming,@"npm\node_modules\@anthropic-ai\claude-code-win32-x64\claude.exe"),
-            Path.Combine(Local,@"Microsoft\WinGet\Links\claude.exe"),Search("claude.exe"));
+            Path.Combine(Local,@"Microsoft\WinGet\Links\claude.exe"))
+            ??ClaudePackage(Path.Combine(Local,@"Microsoft\WinGet\Packages"))
+            ??ClaudePackage(Path.Combine(ProgramFiles,@"WinGet\Packages"))
+            ??Search("claude.exe");
         Claude=Package("AnthropicPBC.Claude_fnn82j28hfe8t")!=null||App("Claude","Claude.exe")!=null||File.Exists(Path.Combine(Local,@"AnthropicClaude\claude.exe"))||Search("claude-desktop-msstore.exe")!=null;
         Copilot=Search("copilot.exe")!=null||App("GitHub Copilot","copilot.exe")!=null;
         Gemini=Search("gemini.cmd")!=null||Search("gemini.exe")!=null||File.Exists(Path.Combine(Roaming,@"npm\gemini.cmd"));

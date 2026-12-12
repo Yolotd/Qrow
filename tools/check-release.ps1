@@ -6,7 +6,7 @@ if($LASTEXITCODE -or !$commits.Count){throw 'No Git history available'}
 $pattern='(sk-[[:alnum:]_-]{24,}|gh[pousr]_[[:alnum:]]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Za-z]:[/\\]Users[/\\][^/\\ ]+|AIQUOTA_[A-Z_]+_KEY=[^[:space:]]{12,})'
 foreach($commit in $commits){
     $names=git ls-tree -r --name-only $commit
-    if($LASTEXITCODE -or ($names -match '(^|/)(node_modules|build|archive|dist|screenshots|test-profile|\.env[^/]*)(/|$)|\.(exe|dll|log|jsonl|db|pfx|key|zip|session)$|^(?!src/assets/).*\.png$')){
+    if($LASTEXITCODE -or ($names -match '(^|/)(node_modules|build|archive|dist|screenshots|test-profile|\.env[^/]*)(/|$)|\.(exe|dll|log|jsonl|db|pfx|key|zip|session)$|^(?!src/assets/|docs/media/qrow-(light|dark)\.png$).*\.png$')){
         throw "Check tracked files in $commit"
     }
     $hits=git grep -IlE $pattern $commit --

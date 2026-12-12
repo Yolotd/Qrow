@@ -21,8 +21,9 @@ internal static class Backdrop {
     [StructLayout(LayoutKind.Sequential)] struct Accent { public int state,flags;public uint tint;public int animation; }
     [StructLayout(LayoutKind.Sequential)] struct Composition { public int attribute;public IntPtr data;public IntPtr length; }
     [DllImport("user32.dll")] static extern bool SetWindowCompositionAttribute(IntPtr handle,ref Composition data);
-    static bool Tint(IntPtr handle,bool dark){
-        var accent=new Accent{state=4,tint=dark?0x94382515u:0x85FFF9F5u};
+    static bool Tint(IntPtr handle,bool dark,bool adjustable){
+        // Keep the blurred base stable. The panel changes only its foreground tint.
+        var accent=new Accent{state=4,tint=adjustable?(dark?0x90382515u:0x5FFFF9F5u):(dark?0x94382515u:0x85FFF9F5u)};
         var size=Marshal.SizeOf(typeof(Accent));
         var data=new Composition{attribute=19,data=Marshal.AllocHGlobal(size),length=new IntPtr(size)};
         try{
@@ -33,7 +34,7 @@ internal static class Backdrop {
     }
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr handle,int attribute,ref int value,int length);
     [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr handle,ref Padding margins);
-    internal static bool Apply(Control form,bool dark){
+    internal static bool Apply(Control form,bool dark,bool adjustable=false){
         int theme=dark?1:0,corners=2,material=3;
         var handle=form.Handle;
         DwmSetWindowAttribute(handle,20,ref theme,4);
@@ -42,7 +43,7 @@ internal static class Backdrop {
         bool enabled=!SystemInformation.HighContrast&&
             (int?)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","EnableTransparency",1)!=0;
         bool glass=enabled&&DwmExtendFrameIntoClientArea(handle,ref margins)==0&&
-            (Tint(handle,dark)||DwmSetWindowAttribute(handle,38,ref material,4)==0);
+            (Tint(handle,dark,adjustable)||DwmSetWindowAttribute(handle,38,ref material,4)==0);
         form.BackColor=glass?Color.Black:(dark?Color.FromArgb(29,35,46):Color.FromArgb(240,243,247));
         form.Invalidate(true);
         return glass;
@@ -191,6 +192,10 @@ internal sealed class Strip:Form {
         return above;
     }
     internal bool BehindTaskbar(IntPtr bar)=>Above(bar,Handle);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint command);
+    [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr h,int index,IntPtr value);
     internal static bool Covered(IntPtr bar,Rectangle screen,IntPtr fg){
         if(fg==IntPtr.Zero||fg==bar||fg==GetShellWindow()||IsIconic(fg)||!IsWindowVisible(fg))return false;
         if(!Host.GetWindowRect(fg,out var full)||full.top>screen.Top||full.left>screen.Left||full.right<screen.Right||full.bottom<screen.Bottom)return false;
@@ -204,12 +209,22 @@ internal sealed class Strip:Form {
             !Covered(bar,screen,Host.GetForegroundWindow());
     }
     internal void Reveal(IntPtr bar){
+        // Start/Search can elevate the shell above ordinary topmost windows.
+        // Keep this top-level, non-activating strip owned by the current taskbar.
+        // GWLP_HWNDPARENT changes our owner only; no reparenting or Explorer writes.
+        const int ownerIndex=-8;
+        const uint getOwner=4;
+        if(bar!=IntPtr.Zero&&GetWindow(Handle,getOwner)!=bar)SetWindowLongPtr(Handle,ownerIndex,bar);
         if(!Visible)Show();
         if(IsIconic(Handle)||!IsWindowVisible(Handle))ShowWindow(Handle,4); // SW_SHOWNOACTIVATE
         KeepAboveTaskbar(bar);
     }
     internal void KeepAboveTaskbar(IntPtr bar){
-        if(!Visible||!BehindTaskbar(bar))return;
+        if(!Visible)return;
+        // EnumWindows can report the opposite order while a shell surface is
+        // open. If our slot is already directly clickable, leave it alone.
+        var hit=GetAncestor(WindowFromPoint(new Point(Left+Width/2,Top+Height/2)),2);
+        if(hit==Handle||(hit!=bar&&!BehindTaskbar(bar)))return;
         const uint preserve=0x0001|0x0002|0x0010|0x0200; // no size, move, activation or owner change
         SetWindowPos(Handle,new IntPtr(-1),0,0,0,0,preserve);
     }
@@ -277,28 +292,41 @@ internal sealed class Strip:Form {
         }
     }
     // Observe only the shell's button bounds. Never inject into Explorer.
-    public static Rectangle Gap(IntPtr bar,Host.RECT r,float scale) {
+    public static Rectangle Gap(IntPtr bar,Host.RECT r,float scale) => Gap(bar,r,scale,Rectangle.Empty,out _);
+    internal static Rectangle Gap(IntPtr bar,Host.RECT r,float scale,Rectangle previous,out bool measured){
+        var buttons=new List<Rectangle>();
         try{
             var root=AutomationElement.FromHandle(bar);
             var cond=new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
                 new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.CheckBox),
                 new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem),
                 new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit));
-            int l=r.left+(int)(166*scale),end=r.left+(r.right-r.left)/2;
-            bool seen=false;
             foreach(AutomationElement b in root.FindAll(TreeScope.Descendants,cond)){
                 var box=b.Current.BoundingRectangle;
                 if(box.IsEmpty||box.Width<8||box.Height<8||box.Bottom<=r.top||box.Top>=r.bottom||box.Width>(r.right-r.left)*.7)continue;
-                if(box.Left<l&&box.Right>r.left){
-                    if(box.Right>r.left+205*scale)return Rectangle.Empty;
-                    l=Math.Max(l,(int)box.Right+8);
-                }else if(box.Left>=l&&box.Left<end){
-                    end=(int)box.Left-10;seen=true;
-                }
+                buttons.Add(Rectangle.FromLTRB((int)box.Left,(int)box.Top,(int)Math.Ceiling(box.Right),(int)Math.Ceiling(box.Bottom)));
             }
-            if(!seen||end-l<74*scale)return Rectangle.Empty;
-            return new Rectangle(l,r.top,end-l,r.bottom-r.top);
-        }catch{return Rectangle.Empty;}
+        }catch{
+            measured=false;
+            return buttons.Any(b=>b.IntersectsWith(previous))?Rectangle.Empty:previous;
+        }
+        return MeasureGap(r,scale,buttons,previous,out measured);
+    }
+    internal static Rectangle MeasureGap(Host.RECT r,float scale,List<Rectangle> buttons,Rectangle previous,out bool measured){
+        int l=r.left+(int)(166*scale),end=r.left+(r.right-r.left)/2;
+        measured=false;
+        foreach(var box in buttons.OrderBy(b=>b.Left)){
+            if(box.Left<l&&box.Right>r.left){
+                if(box.Right>r.left+205*scale){measured=true;return Rectangle.Empty;}
+                l=Math.Max(l,box.Right+8);
+            }else if(box.Left>=l&&box.Left<end){
+                end=box.Left-10;measured=true;
+            }
+        }
+        // During a shell flyout UIA can return no center buttons at all.
+        // Never reuse a prior slot if there is evidence it is now occupied.
+        if(!measured)return previous.Left>=l&&!buttons.Any(b=>b.IntersectsWith(previous))?previous:Rectangle.Empty;
+        return end-l<74*scale?Rectangle.Empty:new Rectangle(l,r.top,end-l,r.bottom-r.top);
     }
 }
 internal sealed partial class Popup:Form {
@@ -311,13 +339,17 @@ internal sealed partial class Popup:Form {
     readonly TrayMenu menu;
     readonly HashSet<int> hidden=new HashSet<int>();
     int width;
-    bool motion=true;
+    bool motion=true,glassEnabled;
+    int transparency=65;
     readonly Stopwatch uptime=Stopwatch.StartNew();
     long at,next,geometry,refreshAfter,started;
     readonly HashSet<int> missing=new HashSet<int>();
     bool ready,busy,used,dark,visibleStrip=true,placing,closing,authorizing;
     int interval=5,desired=315;
     Rectangle gap;
+    Rectangle measuredBar;
+    IntPtr measuredHandle;
+    float measuredScale;
     Provider[] items=new Provider[0];
     float ScaleFactor=>Math.Max(1,Host.GetDpiForWindow(Handle)/96f);
     internal Popup(){
@@ -345,11 +377,13 @@ internal sealed partial class Popup:Form {
         stripForm.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Left&&stripForm.ClientRectangle.Contains(e.Location))OpenPanel(stripForm.Hit(e.Location));};
         tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Toggle();};
         menu=new TrayMenu(()=>dark,()=>OpenPanel(),RefreshData,Close);
+        tray.BalloonTipClicked+=(s,e)=>ViewUpdate();
         tray.ContextMenuStrip=menu;stripForm.ContextMenuStrip=menu;
         tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Icon=tray.Icon;tray.Text="Qrow · AI 额度";tray.Visible=!Host.Check;
         timer.Tick+=(s,e)=>{
             CheckRefresh();
+            CheckAutomaticUpdate();
             if(Host.Check&&uptime.Elapsed.TotalSeconds>135){Fail("timeout");return;}
             LayoutStrip();
         };
@@ -421,8 +455,12 @@ internal sealed partial class Popup:Form {
         var a=msg.Split(':');
         if(a.Length<2||msg.Length>100||msg.Any(char.IsControl))return;
         switch(a[0]){
+            case "updates":automaticUpdates=a[1]=="1";break;
             case "used":used=a[1]=="1";break;
-            case "dark":dark=a[1]=="1";if(ready)Backdrop.Apply(this,dark);break;
+            case "dark":dark=a[1]=="1";if(ready)glassEnabled=Backdrop.Apply(this,dark,true);break;
+            case "transparency":
+                if(a.Length!=2||!int.TryParse(a[1],out int t)||t<0||t>100)return;
+                transparency=t;break;
             case "strip":visibleStrip=a[1]=="1";break;
             case "interval":if(a[1]=="1"||a[1]=="5"||a[1]=="10"||a[1]=="15"){interval=int.Parse(a[1]);next=RefreshPolicy.Next(started,interval,items);}break;
             case "width":
@@ -437,22 +475,45 @@ internal sealed partial class Popup:Form {
             default:return;
         }
         if(save&&!Host.Check)try{
-            LocalData.Save(LocalData.Folder,String.Join("\n",new[]{"used:"+(used?1:0),"dark:"+(dark?1:0),"strip:"+(visibleStrip?1:0),"interval:"+interval,"width:"+width,"motion:"+(motion?1:0)}.Concat(hidden.Select(id=>"visible:"+id+":0"))));
+            LocalData.Save(LocalData.Folder,String.Join("\n",new[]{"transparency:"+transparency,"updates:"+(automaticUpdates?1:0),"used:"+(used?1:0),"dark:"+(dark?1:0),"strip:"+(visibleStrip?1:0),"interval:"+interval,"width:"+width,"motion:"+(motion?1:0)}.Concat(hidden.Select(id=>"visible:"+id+":0"))));
         }catch{tray.Text="Qrow · 本次偏好未保存";}
+    }
+    bool startingLogin;
+    async void StartLogin(int id){
+        if(Host.Check||startingLogin||closing||!SignIn.Independent(id))return;
+        startingLogin=true;
+        try{
+            var message=await Task.Run(()=>SignIn.Open(id));
+            if(closing)return;
+            Send(new{kind="login",message=String.IsNullOrEmpty(message)?"等待登录…":message});
+            if(!String.IsNullOrEmpty(message))return;
+            while(!closing&&SignIn.Busy)await Task.Delay(1000);
+            if(closing)return;
+            Send(new{kind="login",message="登录窗口已关闭"});
+            next=Readers.Now;
+        }catch{if(!closing)Send(new{kind="login",message="无法启动登录"});}
+        finally{startingLogin=false;}
     }
     void MessageFromPage(string msg){
         if(closing||msg==null||msg.Length>160)return;
         switch(msg){
             case "ready":
-                ready=true;Host.Log("readyMs="+uptime.ElapsedMilliseconds);Sync();
-                Backdrop.Apply(this,dark);
+                ready=true;Host.Log("readyMs="+uptime.ElapsedMilliseconds);
+                glassEnabled=Backdrop.Apply(this,dark,true);Sync();
                 if(!Host.Check){Place();Activate();LayoutStrip();}else{ResizeCheck();TryTest();}
                 break;
             case "hide":Collapse();break;
             case "refresh":RefreshData();break;
+            case "checkUpdate":CheckUpdate(true);break;
+            case "cancelUpdate":download?.Cancel();break;
             case "quit":Close();break;
             default:
-                if(msg.StartsWith("authorize:")&&int.TryParse(msg.Substring(10),out int provider)&&provider>=7&&provider<=10){
+                if(msg.StartsWith("addAccount:",StringComparison.Ordinal)&&int.TryParse(msg.Substring(11),out int loginId))StartLogin(loginId);
+                else if(msg.StartsWith("installUpdate:",StringComparison.Ordinal))InstallUpdate(msg.Substring(14));
+                else if(msg.StartsWith("guide:")&&int.TryParse(msg.Substring(6),out int service)&&service>=0&&service<=6){
+                    var url=SignIn.Guide(service);
+                    if(!Host.Check&&url?.StartsWith("https://",StringComparison.Ordinal)==true)try{Process.Start(url);}catch{}
+                }else if(msg.StartsWith("authorize:")&&int.TryParse(msg.Substring(10),out int provider)&&provider>=7&&provider<=10){
                     if(!Host.Check&&!authorizing)BeginInvoke(new Action(()=>Authorize(provider)));
                 }else if(msg.StartsWith("region:")&&int.TryParse(msg.Substring(7),out int region)&&region>=0&&region<Readers.Routes.Length){
                     if(!Host.Check)try{Process.Start(Readers.Routes[region].Console);}catch{}
@@ -461,7 +522,8 @@ internal sealed partial class Popup:Form {
                     if(ready){if(Host.Check)ResizeCheck();else Place();}
                 }else if(msg.StartsWith("link:")&&int.TryParse(msg.Substring(5),out int i)&&i>=0&&i<items.Length){
                     if(!Host.Check&&items[i].action.StartsWith("https://"))try{Process.Start(items[i].action);}catch{}
-                }else {Option(msg,true);LayoutStrip();}
+                }else if(msg.StartsWith("transparency:",StringComparison.Ordinal))Option(msg,true);
+                else {Option(msg,true);LayoutStrip();}
                 break;
         }
     }
@@ -474,7 +536,7 @@ internal sealed partial class Popup:Form {
             }
             // Ignore any pending result from credentials that were just replaced.
             generation++;busy=false;refreshAfter=0;
-            items[id].balances.Clear();items[id].rows.Clear();items[id].regions.Clear();items[id].note="正在检查本机授权…";
+            items[id]=new Provider(id,items[id].name,items[id].name,true,"正在检查本机授权…"){pending=true};
             Sync();LayoutStrip();
         }finally{authorizing=false;}
         RefreshData();
@@ -488,7 +550,10 @@ internal sealed partial class Popup:Form {
         ClientSize=new Size((int)Math.Ceiling(410*ScaleFactor),(int)Math.Ceiling(desired*ScaleFactor));
     }
     void Send(object data){if(ready&&!closing)web.CoreWebView2.PostWebMessageAsJson(Readers.Json(data));}
-    void Sync(){Send(new{items,busy,time=at,used,dark,width,motion,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed=missing.Any(id=>!hidden.Contains(id))});}
+    void Sync(){
+        if(items.Length>5)items[5].membership=Readers.GoogleMembership(items[5],items[1]);
+        Send(new{items,busy,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed=missing.Any(id=>!hidden.Contains(id))});
+    }
     void CheckRefresh(){
         if(busy||closing||authorizing)return;
         var now=Readers.Now;
@@ -600,18 +665,15 @@ internal sealed partial class Popup:Form {
                 stripForm.Hide();stripReady=false;return;
             }
             float scale=Host.GetDpiForWindow(bar)/96f;
-            if(Readers.Now>=geometry||gap.Top!=r.top||gap.Height!=r.bottom-r.top){
-                var result=await Task.Run(()=>Strip.Gap(bar,r,scale));
+            var currentBar=Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom);
+            bool sameBar=measuredHandle==bar&&measuredBar==currentBar&&measuredScale==scale;
+            if(Readers.Now>=geometry||!sameBar){
+                bool measured=false;
+                var previous=sameBar?gap:Rectangle.Empty;
+                var result=await Task.Run(()=>Strip.Gap(bar,r,scale,previous,out measured));
                 if(closing)return;
-                // During Show Desktop the shell can briefly return an empty button tree.
-                // Recheck once before discarding the last measured slot on an unchanged bar.
-                if(result.IsEmpty&&!gap.IsEmpty&&gap.Top==r.top&&gap.Height==r.bottom-r.top){
-                    await Task.Delay(150);
-                    if(closing)return;
-                    result=await Task.Run(()=>Strip.Gap(bar,r,scale));
-                    if(closing)return;
-                }
-                gap=result;geometry=Readers.Now+(gap.IsEmpty?1:5);
+                measuredHandle=bar;measuredBar=currentBar;measuredScale=scale;
+                gap=result;geometry=Readers.Now+(!measured||gap.IsEmpty?1:5);
             }
             var list=new List<Tuple<int,string>>();
             foreach(var p in items){
@@ -642,7 +704,13 @@ internal sealed partial class Popup:Form {
         if(!Host.Check||testing||!ready||busy||at==0||items.Any(p=>p.pending))return;testing=true;
         try{
             Host.Log("dataMs="+uptime.ElapsedMilliseconds);
-            Host.Log("connected ids="+String.Join(",",items.Where(p=>p.rows.Count>0).Select(p=>p.id)));
+            Host.Log("connected ids="+String.Join(",",items.Where(p=>p.HasValue()).Select(p=>p.id)));
+            foreach(var q in items){
+                Host.Log("source="+q.id+" detected="+q.detected+" masked="+(q.account!="")+
+                    " tier="+(q.id==1||q.id==3?q.plan:(q.plan!="").ToString())+" membership="+(q.membership!="")+" extra="+q.extraAccounts.Count+
+                    " inactive="+q.otherAccounts.Count+" windows="+q.rows.Count+" balances="+q.balances.Count+
+                    " state="+(q.HasValue()?"ok":q.note));
+            }
             if(!items[1].rows.Any())Host.Log("Antigravity "+items[1].note);
             foreach(var id in new[]{7,8,9,10})using(var dialog=new PlanDialog(id))dialog.CheckControls();
             Host.Log("Native authorization controls PASS");
@@ -681,7 +749,7 @@ internal sealed partial class Popup:Form {
             next=Readers.Now;
             for(int wait=0;wait<295&&at==last;wait++)await Task.Delay(200);
             if(at<=last||busy||Visible||items.Any(p=>p.pending))throw new Exception("Scheduled refresh failed");
-            Host.Log("timer refresh PASS; native PASS; connected ids="+String.Join(",",items.Where(p=>p.rows.Count>0).Select(p=>p.id)));
+            Host.Log("timer refresh PASS; native PASS; connected ids="+String.Join(",",items.Where(p=>p.HasValue()).Select(p=>p.id)));
         }catch(Exception e){Host.Log("FAIL "+e.Message);Environment.ExitCode=5;}
         Close();
     }
@@ -689,7 +757,7 @@ internal sealed partial class Popup:Form {
     void TryTest(){}
 #endif
     protected override void OnFormClosing(FormClosingEventArgs e){
-        closing=true;watch?.Dispose();timer.Stop();tray.Visible=false;stripForm.Close();
+        closing=true;download?.Cancel();watch?.Dispose();timer.Stop();tray.Visible=false;stripForm.Close();
         base.OnFormClosing(e);
     }
     protected override void Dispose(bool disposing){

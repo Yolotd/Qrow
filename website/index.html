@@ -17,6 +17,7 @@
 <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
 <symbol id="moon" viewBox="0 0 24 24"><path d="M20.5 14a9 9 0 0 1-10.7-11A9 9 0 1 0 20.5 14Z"/></symbol>
 <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M1 12h2m18 0h2M12 1v2m0 18v2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></symbol>
+<symbol id="pointer" viewBox="0 0 24 24"><path d="M9 9l12 4.5-5 2.5-2.5 5zM5 5 3 3M9 4V1M4 9H1M13 5l2.5-2.5M5 13l-2.5 2.5"/></symbol>
 </svg>
 <main>
 <section class="sky">
@@ -31,9 +32,12 @@
 </header>
 <div class="wrap hero">
 <div class="copy">
-<h1>AI 额度，<br>就在任务栏。</h1>
-<p>并排查看剩余额度，点开看用量。<br>下次什么时候重置，也一目了然。</p>
+<h1>AI 额度，<br>就在<span>任务栏</span>。</h1>
+<p>在天气旁看各家 AI 还剩多少额度。<br>点一下，看用量和下次重置时间。</p>
+<div class="actions">
 <a class="cta" download href="../dist/Qrow-Setup.exe"><svg><use href="#windows"/></svg>下载 Qrow</a>
+<button id="try"><svg aria-hidden="true"><use href="#pointer"/></svg>试试任务栏</button>
+</div>
 <small>Qrow 1.0 · Windows 11 x64</small>
 </div>
 <div class="showcase">
@@ -45,7 +49,7 @@
 <div class="switch" aria-label="显示方式"><button aria-pressed="true">剩余</button><button aria-pressed="false">已用</button></div>
 <button id="theme" aria-label="深色模式" aria-pressed="false"><svg><use href="#moon"/></svg></button>
 </div>
-<div id="screen"></div>
+<div id="screen" aria-live="polite" aria-atomic="true"></div>
 <div class="panelend"><span>演示数据</span><button id="overview">全部平台 <svg><use href="#chev"/></svg></button></div>
 </section>
 </div>
@@ -57,12 +61,17 @@
 <div class="system" aria-hidden="true"><svg viewBox="0 0 70 22"><path d="m1 12 5-5 5 5m10-4q8-7 16 0m-13 3q5-4 10 0m-7 3q2-2 4 0M29 17h.1M47 6h17v10H47zM67 10v2"/><path fill="currentColor" d="M50 9h10v4H50z"/></svg><time>14:32</time></div>
 </div>
 </section>
-<section class="wrap section" id="support"><div><h2>哪些平台能查？</h2><p>实际显示取决于本机登录状态、<br>客户端版本和套餐权限。</p></div>
+<section class="wrap section" id="support"><div><h2>哪些平台能查？</h2><p>取决于登录状态、客户端版本和套餐。<br>点平台名称，查看接入方式。</p></div>
 <div class="list">
-<article><h3>通过官方客户端查询</h3><div class="logos" data-logos="0,1,2,4,5"></div><p>Codex 读取当前登录账号，Antigravity 需要已登录的官方 CLI。Claude Code 的用量接口仍在试验中。Copilot 需要 GitHub CLI，Grok Build 需要支持用量查询的版本。</p></article>
-<article><h3>本机授权后查询</h3><div class="logos" data-logos="3,6,7,8"></div><p>DeepSeek 显示 API 余额。其他平台按订阅地区查询套餐，部分接口仅通过模拟数据测试。</p></article>
-<article><h3>仅检测安装</h3><div class="logos" data-logos="9,10"></div><p>Cursor 和独立 Gemini CLI 暂不提供直接额度读数。</p></article>
-</div></section>
+<article><h3>通过官方客户端查询</h3><div class="logos" data-logos="0,1,2,4,5"></div><p>Claude 仅显示官方客户端实际返回的额度窗口。</p></article>
+<article><h3>本机授权后查询</h3><div class="logos" data-logos="3,6,7,8"></div><p>DeepSeek 显示 API 余额。其他平台按订阅地区查询套餐，付费账号待实测。</p></article>
+<article><h3>本机识别</h3><div class="logos" data-logos="9,10"></div><p>Gemini 可识别本机账号，Cursor 可检测安装状态。两者暂不提供独立额度读数。</p></article>
+</div>
+<div id="guide" role="region" aria-labelledby="guideTitle" hidden>
+<div><strong id="guideTitle"></strong><button aria-label="关闭接入说明">×</button></div>
+<p></p>
+</div>
+</section>
 <section class="wrap section" id="faq"><h2>常见问题</h2>
 <div class="list">
 <details><summary>我需要手动填写额度吗？</summary><p>不用。安装后，点开「我的 AI」查看识别结果。如果缺少官方客户端，可以从那里打开安装指引。部分平台需要单独授权。</p></details>

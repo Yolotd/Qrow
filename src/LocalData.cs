@@ -69,7 +69,7 @@ internal static class LocalData {
         Validate(target);
         return File.Exists(Path.Combine(target,"Qrow.exe"))?target:null;
     }
-    static void Write(string folder,string name,string value){
+    static void Write(string folder,string name,string value,bool createOnly=false){
         Prepare(folder);
         var file=Path.Combine(folder,name+".dat");
         var temp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".tmp");
@@ -79,7 +79,7 @@ internal static class LocalData {
                 var data=Protect(name,value);
                 f.Write(data,0,data.Length);f.Flush(true);
             }
-            if(File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file);
+            if(!createOnly&&File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file);
         }finally{if(File.Exists(temp))File.Delete(temp);}
     }
     internal static string[] Load(string folder){
@@ -89,30 +89,51 @@ internal static class LocalData {
         if(new FileInfo(file).Length>16384)throw new InvalidDataException();
         return Decode("appearance",File.ReadAllBytes(file)).Split('\n');
     }
+    internal const int PlanSlots=5; // The original regional credential plus four optional accounts.
+    internal static string PlanVariable(string variable,int slot){
+        if(slot<0||slot>=PlanSlots||!Array.Exists(Readers.Routes,r=>r.Variable==variable))throw new ArgumentException();
+        return slot==0?variable:variable+"_ACCOUNT_"+(slot+1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+    internal static string PlanLabel(int slot)=>slot==0?"主账号":"账号 "+(slot+1);
+    static System.Collections.Generic.IEnumerable<string> PlanNames(){
+        foreach(var r in Readers.Routes)for(int i=0;i<PlanSlots;i++)yield return PlanVariable(r.Variable,i);
+    }
+    static void CheckName(string name){
+        foreach(var known in PlanNames())if(name==known)return;
+        throw new ArgumentException();
+    }
+    internal static bool HasPlanKey(string folder,string variable,int slot){
+        var path=Path.Combine(folder,PlanVariable(variable,slot)+".dat");
+        Validate(path);return File.Exists(path);
+    }
     internal static string ReadPlanKey(string folder,string name){
-        if(!Array.Exists(Readers.Routes,r=>r.Variable==name))throw new ArgumentException();
+        CheckName(name);
         var file=Path.Combine(folder,name+".dat");
         Validate(file);
         if(!File.Exists(file))return null;
         if(new FileInfo(file).Length>16384)throw new InvalidDataException();
         return Decode(name,File.ReadAllBytes(file));
     }
-    internal static void SetPlanKey(string folder,string name,string value){
-        if(!Array.Exists(Readers.Routes,r=>r.Variable==name))throw new ArgumentException();
+    static readonly object keyGate=new object();
+    internal static void SetPlanKey(string folder,string name,string value,bool adding=false){
+        CheckName(name);
+        lock(keyGate){
         if(value==null){
             var path=Path.Combine(folder,name+".dat");
             Validate(path);File.Delete(path);return;
         }
         if(value.Length<8||value.Length>4096||Array.Exists(value.ToCharArray(),c=>c<33||c>126))throw new ArgumentException();
-        foreach(var other in Readers.Routes){
-            if(other.Variable==name)continue;
-            if(Readers.RegionConflict(value,ReadPlanKey(folder,other.Variable)))throw new InvalidOperationException();
+        if(adding&&File.Exists(Path.Combine(folder,name+".dat")))throw new InvalidOperationException();
+        foreach(var other in PlanNames()){
+            if(other==name)continue;
+            if(Readers.RegionConflict(value,ReadPlanKey(folder,other)))throw new InvalidOperationException();
         }
-        Write(folder,name,value);
+        Write(folder,name,value,adding);
+        }
     }
     // Never propagate the app's authorization to web content, CLI tools or child browsers.
     internal static void Sanitize(){
-        foreach(var r in Readers.Routes)Environment.SetEnvironmentVariable(r.Variable,null);
+        foreach(var name in PlanNames())Environment.SetEnvironmentVariable(name,null);
         foreach(var v in new[]{"WEBVIEW2_USER_DATA_FOLDER","WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
             "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER","WEBVIEW2_BROWSER_EXECUTABLE_FOLDER","WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER"})
             Environment.SetEnvironmentVariable(v,null);

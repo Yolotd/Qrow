@@ -3,6 +3,12 @@ $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
 & ./build/Probe.exe
 if($LASTEXITCODE){throw 'Offline tests failed'}
+& ./build/UpdateTests.exe
+if($LASTEXITCODE){throw 'Update tests failed'}
+& ./build/checks/UpdateInstallTests.exe --test-update
+if($LASTEXITCODE){throw "Update handoff tests failed: $LASTEXITCODE"}
+& ./build/SignInTests.exe
+if($LASTEXITCODE){throw 'Sign-in tests failed'}
 & ./build/PrivacyTests.exe
 if($LASTEXITCODE){throw 'Privacy checks failed'}
 foreach($line in Get-Content dist/SHA256SUMS.txt){
@@ -38,6 +44,8 @@ if((Get-FileHash (Join-Path $testDir 'LICENSE.txt')).Hash -ne (Get-FileHash LICE
 $exe=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($app))
 if($exe -match 'live\.png|detail\.png|check\.txt|build/checks/glass|--exercise'){throw 'Diagnostic strings in shipping app'}
 if([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($app)) -match 'CopyFromScreen|GlassProbe|StripProbe'){throw 'Desktop diagnostic code in shipping app'}
+$panel=[IO.File]::ReadAllText((Resolve-Path 'build/panel.html').Path)
+if(![Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($app)).Contains($panel)){throw 'Stale embedded panel. Rebuild the Windows package.'}
 $guard=Start-Process -FilePath $app -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
 if(!$guard.WaitForExit(10000) -or $guard.ExitCode -ne 2){throw 'Release diagnostic guard failed'}
 Copy-Item -LiteralPath dist/Qrow-Setup.exe -Destination $testDir -Force

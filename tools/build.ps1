@@ -12,7 +12,7 @@ $sdk=Get-ChildItem "$env:ProgramFiles\dotnet\sdk" -Directory | Where-Object {Tes
 $csc="$($sdk.FullName)\Roslyn\bincore\csc.dll"
 $common=@('/nologo','/nostdlib+','/optimize+','/utf8output','/platform:x64','/langversion:latest','/codepage:65001')
 foreach($dll in 'mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Web.Extensions','System.IO.Compression','System.IO.Compression.FileSystem','System.Xml','Microsoft.CSharp'){$common+="/r:$fx\$dll.dll"}
-$wv=@('/win32manifest:src/Qrow.manifest','src/TrayMenu.cs')
+$wv=@('/win32manifest:src/Qrow.manifest','src/TrayMenu.cs','src/UpdatePanel.cs')
 $common+="/r:$fx\System.Security.dll"
 foreach($dll in 'WindowsBase','UIAutomationTypes','UIAutomationClient'){$wv+="/r:$fx\WPF\$dll.dll"}
 Copy-Item LICENSE "$dest\LICENSE.txt" -Force
@@ -29,24 +29,28 @@ Copy-Item 'SECURITY.md' $dest -Force
 if(Test-Path 'build\webview\LICENSE.txt'){Copy-Item 'build\webview\LICENSE.txt' "$dest\WebView2-LICENSE.txt" -Force}
 $assets=@('/resource:build\panel.html,panel.html')
 foreach($pic in Get-ChildItem src/assets -Filter *.png){$assets+="/resource:$($pic.FullName),$($pic.Name)"}
-$base=@('src/Version.cs','src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs')
+$base=@('src/Version.cs','src/Updates.cs','src/SignIn.cs','src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs')
 if($GlassProbe){
     $testDir="build\checks\glass"
     New-Item -ItemType Directory -Force -Path $testDir | Out-Null
     Copy-Item "$dest\*.dll" $testDir -Force
     dotnet $csc @common @wv @assets /target:exe /define:GLASS_PROBE /main:Quota.GlassProbe "/out:$testDir\GlassProbe.exe" @base src/Host.cs src/PlanDialog.cs tests/GlassProbe.cs
     if($LASTEXITCODE){throw 'Glass probe build failed'}
-    return
+    if(!$SetupPreview -and !$StripProbe){return}
 }
 if($StripProbe){
     dotnet $csc @common @wv @assets /target:exe /main:Quota.StripProbe "/out:build\StripProbe.exe" @base src/Host.cs src/PlanDialog.cs tests/StripProbe.cs
     if($LASTEXITCODE){throw 'Strip probe build failed'}
-    return
+    if(!$SetupPreview){return}
 }
 dotnet $csc @common /target:exe "/out:build\Probe.exe" @base tests/Probe.cs
 if($LASTEXITCODE){throw 'Probe build failed'}
 dotnet $csc @common /target:exe "/out:build\PrivacyTests.exe" @base tests/Privacy.cs
 if($LASTEXITCODE){throw 'Privacy tests build failed'}
+dotnet $csc @common /target:exe "/out:build\UpdateTests.exe" @base tests/Updates.cs
+if($LASTEXITCODE){throw 'Update tests build failed'}
+dotnet $csc @common /target:exe "/out:build\SignInTests.exe" @base tests/SignInTests.cs
+if($LASTEXITCODE){throw 'Sign-in tests build failed'}
 if(!(Test-Path src/Host.cs)){return}
 dotnet $csc @common @wv @assets /target:winexe /win32icon:src/assets/app.ico "/out:$dest\Qrow.exe" @base src/Host.cs src/PlanDialog.cs
 if($LASTEXITCODE){throw 'App build failed'}
@@ -66,6 +70,8 @@ try{
 }finally{$stream.Dispose()}
 dotnet $csc @common /target:winexe /win32icon:src/assets/app.ico /resource:src/assets/app.png,app.png "/out:dist\Qrow-Setup.exe" "/resource:$zipPath,payload.zip" @base src/Setup.cs
 if($LASTEXITCODE){throw 'Setup build failed'}
+dotnet $csc @common /target:exe /define:SETUP_UPDATE_TEST /resource:src/assets/app.png,app.png "/out:build\checks\UpdateInstallTests.exe" @base src/Setup.cs
+if($LASTEXITCODE){throw 'Update install test build failed'}
 if($SetupPreview){
     dotnet $csc @common /target:exe /define:SETUP_PREVIEW /win32icon:src/assets/app.ico /resource:src/assets/app.png,app.png "/out:build\SetupPreview.exe" @base src/Setup.cs
     if($LASTEXITCODE){throw 'Preview build failed'}

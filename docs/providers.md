@@ -2,11 +2,13 @@
 
 ## Windows 读取逻辑
 
+套餐名取自服务商返回的明确字段。Copilot 优先识别免费 SKU `free_limited_copilot`，单独的 `individual` 不足以判定付费等级。智谱和 Z.ai 分别读取各地区的 `data.level`。字段核对参考了 [Copilot 用量示例](https://github.com/Noisemaker111/openusage-opencode/blob/main/docs/providers/copilot.md) 和 [BigModel 用量说明](https://github.com/cshdotcom/zcode-custom-api/blob/main/docs/bigmodel-coding-plan-usage-quota.md)。未提供套餐名时留空。DeepSeek 仅显示 API 余额。
+
 调研过 [Magpie 的多账号设计](https://github.com/yetone/magpie/blob/main/internal/provider/logins.go) 和[命令行列表](https://github.com/yetone/magpie/blob/main/internal/cli/accounts_cli.go)。Magpie 能记录曾经登录的账号。Qrow 使用官方当前会话信息，不导入 Magpie 的登录记录，不依赖它的进程，也没有复制它的源代码。
 
 - [Codex App Server](https://learn.chatgpt.com/docs/app-server) 通过 `account/read` 核对登录和套餐，`account/rateLimits/read` 查询额度，优先使用 `rateLimitsByLimitId.codex`。缺少用量字段、账号发生变化或套餐冲突时不显示未经核实的百分比。仅在识别到主额度时显示其余分组。额外尝试本机接口定义中的 `accountSession/list`，旧版不支持时仅显示当前账号。未激活会话没有独立额度查询参数，不代用户切换。使用自定义本机 `CODEX_HOME` 时优先查询该目录，默认目录独立展示，其他 Windows 用户的目录不参与扫描。
-- [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 通过 `agy usage --json` 获取模型组及窗口。仅处理成功、零轮次的 usage 数据。只采集比例与重置时间。个人用户使用 Google 账号登录，Gemini API Key 模式不可用。未找到客户端时展示安装指引。首次登录始终由用户在官方客户端完成。
-- [GitHub CLI](https://cli.github.com/) 使用已登录的 github.com 账号查询 Copilot 的高级请求。企业权限、计费变更或额度上限缺失会使比例不可用。Microsoft Copilot 不等同 GitHub Copilot。
+- [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 通过 `agy usage --json` 获取模型组及窗口。仅处理成功、零轮次的 usage 数据。通过 `agy login --status` 在查询前后核对账号。套餐名参考 [agy-cli 的 ACP 字段说明](https://github.com/magpie-community/plugins/blob/main/packages/agy-cli/usage.mjs#L450)，在支持 ACP 时初始化空会话，读取 `_meta.antigravity.tier`。不发送提示词。每次启动同一账号最多尝试一次，官方客户端可能保留空会话记录。
+- [GitHub CLI](https://cli.github.com/) 使用已登录的 github.com 账号分别查询 Copilot 的高级请求、对话与补全额度。企业权限、计费变更或额度上限缺失会使比例不可用。Microsoft Copilot 不等同 GitHub Copilot。
 - [Claude Code](https://code.claude.com/docs/en/statusline) 尝试实验性的 `get_usage` 控制请求，识别 5 小时、每周和模型窗口。若返回 `rate_limits_available=false`，显示原因。保持原有状态栏配置。商店版 Claude 只做安装检测。Cursor 需专门的订阅授权，当前不从编辑器提取会话。[Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs) 在命令可用时执行 `grok usage --json`，兼容已知的新旧计费字段。仅返回交互查询提示时不继续操作。Gemini CLI 与 Antigravity 不合并。DeepSeek 的[余额接口](https://api-docs.deepseek.com/api/get-user-balance/)按币种计价，不作为时间窗口。
 - 登录失效、接口不支持或超时会在「我的 AI」显示原因。界面自动显示 5 小时额度，其次每周，再回退到其他可用周期。有多个 5 小时窗口时优先 Gemini，否则按提供方顺序。多平台不会把不同来源的余额相加。
 

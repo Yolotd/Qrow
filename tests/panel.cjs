@@ -40,6 +40,14 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  await inject(payload);
  await page.waitForSelector('.quota-shell[data-glass-ready]',{timeout:13000});
  await sent('ready');
+ await inject({...payload,items:items.map(q=>q.id===3?{...q,plan:'Free',account:'@s•••e',rows:[sample('chat','对话','每月',80)]}:q)});
+ for(const width of [260,336,410]){
+   await page.setViewportSize({width,height:540});await check();
+   assert.match(await el('windows:3').innerText(),/Free/);
+ }
+ await click('windows:3');assert.match(await page.locator('.accountLine').innerText(),/Free/);
+ await click('home');await click('all');assert.match(await el('info:3').innerText(),/Free/);
+ await click('home');
  await inject({...payload,busy:true,items:items.map(p=>p.id===1?{...p,rows:[],starting:true,pending:true}:p)});
  assert.match(await el('windows:1').innerText(),/读取中/);
  assert.equal(await el('windows:1').locator('.value').count(),0);
@@ -47,6 +55,29 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.equal(await page.locator('.periodrow .value').first().textContent(),'90%');
  await click('home');
  assert.equal(await page.evaluate(()=>messages.filter(x=>x==='refresh').length),0);
+ // Simulate the delay between switching to a taller account and the host resize.
+ await page.setViewportSize({width:410,height:312});
+ await click('windows:0');
+ const edge=()=>page.locator('.details .data').evaluate(el=>el.getBoundingClientRect().right);
+ const startEdge=await edge();
+ await page.locator('.platformTabs button').nth(1).click();
+ await page.waitForFunction(()=>document.querySelector('.intro h2')?.textContent==='Antigravity');
+ assert.equal(await edge(),startEdge);
+ assert.equal(await page.locator('.details .data').evaluate(el=>getComputedStyle(el).animationName),'none');
+ await page.setViewportSize({width:410,height:540});
+ assert.equal(await edge(),startEdge);
+ await click('home');
+ await click('all');
+ await click('add');await click('add:0');
+ assert.equal(await page.evaluate(()=>messages.includes('addAccount:0')),false);
+ await click('back');await click('add:0');await click('addAccount');await sent('addAccount:0');
+ await inject({...payload,items:items.map(q=>q.id===2?{...q,independent:true}:q)});
+ await click('add:2');assert.match(await page.locator('header').innerText(),/Claude/);
+ await click('addAccount');await sent('addAccount:2');
+ await click('add:5');await sent('guide:5');
+ assert.equal(await el('add:4').count(),0);
+ await click('back');
+ await click('home');
  const solo={...payload,items:items.map((q,i)=>i?{...q,rows:[],balances:[]}:q)};
  await inject(solo);await click('windows:0');
  assert.equal(await page.locator('.stage').evaluate(el=>getComputedStyle(el).backgroundImage),'none');
@@ -75,6 +106,8 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.equal(await page.locator('.group h3').first().innerText(),'Codex');
  assert.equal(await page.locator('.inactive .value').count(),0);
  assert.equal(await page.locator('.alternate .value').textContent(),'42%');
+ assert.equal(await page.locator('.accountLine:has(+.alternate)').evaluate(e=>getComputedStyle(e).borderBottomWidth),'0px');
+ assert.equal(await page.locator('.alternate').evaluate(e=>getComputedStyle(e).borderTopWidth),'1px');
  if(process.argv.includes('--preview')){
    await page.waitForTimeout(650);
    await page.screenshot({path:path.resolve(__dirname,'../build/checks/account-example.png')});
@@ -138,6 +171,58 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
    await click('back');
  }
  await click('home');await click('settings');
+ await inject(payload);
+ const slider=page.getByRole('slider',{name:'透明度'});
+ const tint=()=>page.locator('.quota-shell').evaluate(e=>getComputedStyle(e).backgroundColor);
+ const writes=()=>page.evaluate(()=>messages.filter(m=>m.startsWith('transparency:')));
+ assert.equal(await slider.inputValue(),'65');
+ const t0=await tint(),box=await slider.boundingBox();
+ const drag=x=>page.mouse.move(box.x+box.width*x,box.y+box.height/2,{steps:6});
+ await drag(.65);await page.mouse.down();await drag(.25);
+ const t1=await tint();
+ assert.notEqual(t0,t1);
+ await inject({...payload,busy:true});
+ assert.equal(await tint(),t1);
+ await drag(.96);
+ assert.notEqual(await tint(),t1);
+ assert.deepEqual(await writes(),[]);
+ await page.mouse.up();
+ const saved=Number(await slider.inputValue());
+ assert.ok(saved>90);
+ assert.deepEqual(await writes(),['transparency:'+saved]);
+ await click('home');
+ await inject({...payload,transparency:saved,dark:true});
+ await click('settings');
+ assert.equal(await slider.inputValue(),String(saved));
+ await slider.press('Home');await sent('transparency:0');
+ assert.match(await tint(),/^rgb\(/);
+ await slider.press('End');await sent('transparency:100');
+ assert.match(await tint(),/, 0\)$/);
+ await inject({...payload,glassEnabled:false});
+ assert.ok(await slider.isDisabled());
+ await inject(payload);
+ for(const width of [260,336,410]){await page.setViewportSize({width,height:540});await check()}
+ assert.doesNotMatch(await page.locator('.content').innerText(),/快照/);
+ await click('checkUpdate');await sent('checkUpdate');
+ const release={version:'1.0',tag:'v1.0.1',notes:'修复测试问题\n<img src=x>'};
+ await inject({kind:'update',update:release});
+ await click('checkUpdate');
+ assert.equal(await page.locator('.release p').textContent(),release.notes);
+ assert.equal(await page.locator('.release img').count(),0);
+ await click('dismissUpdate');
+ assert.ok(await page.evaluate(()=>!messages.some(m=>m.startsWith('installUpdate:'))));
+ await click('home');
+ for(const width of [410,336,320,260]){
+   await page.setViewportSize({width,height:540});await check();
+   assert.ok(await el('update').isVisible());
+ }
+ await click('update');await click('installUpdate');await sent('installUpdate:v1.0.1');
+ await inject({kind:'update',update:{...release,downloading:true,message:'正在下载'}});
+ await click('cancelUpdate');await sent('cancelUpdate');
+ await inject({kind:'update',update:{version:'1.0',message:'已是最新版本'}});
+ await page.setViewportSize({width:410,height:540});
+ await click('home');await click('settings');
+ await click('updates');await sent('updates:0');
  for(const m of [10,15,1,5]){await click('interval');await sent('interval:'+m)}
  assert.doesNotMatch(await page.locator('.content').innerText(),/当前 Windows 用户/);
  await page.getByRole('radio',{name:'紧凑'}).click();await sent('width:336');

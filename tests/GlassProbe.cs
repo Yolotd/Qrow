@@ -22,6 +22,15 @@ internal sealed partial class Popup {
         Collapse();TwoPlatforms();
     }
     internal bool Loaded=>ready;
+    internal async Task Preview(int level){
+        if(!glassEnabled)throw new Exception("Desktop transparency is disabled");
+        var core=web.CoreWebView2;
+        await core.ExecuteScriptAsync("document.querySelector('[data-act=settings]')?.click()");
+        await Task.Delay(200);
+        var result=await core.ExecuteScriptAsync("(()=>{const el=document.querySelector('input[type=range]');if(!el)return false;el.value='"+level+"';el.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
+        if(result!="true")throw new Exception("Slider unavailable");
+        await Task.Delay(250);
+    }
     internal void Theme(bool value){Option("dark:"+(value?1:0),false);Sync();}
     internal TrayMenu Tray=>menu;
 }
@@ -78,7 +87,7 @@ internal static class GlassProbe {
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         using(var backing=new Form{FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.CenterScreen,Size=new Size(560,490),BackColor=Color.SteelBlue,ShowInTaskbar=false,TopMost=true})
         using(var panel=new Popup()){
-            if(Array.IndexOf(args,"--resize")>=0)backing.Size=new Size(520,692);
+            if(Array.IndexOf(args,"--resize")>=0||Array.IndexOf(args,"--slider")>=0)backing.Size=new Size(520,744);
             backing.Shown+=async(s,e)=>{
                 try{
                     panel.Show(backing);
@@ -87,6 +96,21 @@ internal static class GlassProbe {
                     panel.Location=new Point(backing.Left+40,backing.Top+40);
                     panel.Theme(false);
                     await Task.Delay(1700);
+                    if(Array.IndexOf(args,"--slider")>=0){
+                        backing.BackColor=Color.FromArgb(30,123,248);backing.Refresh();
+                        foreach(bool night in new[]{false,true}){
+                            panel.Theme(night);
+                            int? previous=null;
+                            foreach(int level in new[]{0,35,65,100}){
+                                await panel.Preview(level);
+                                var color=Sample(panel,(night?"dark":"light")+"-slider-"+level);
+                                Console.WriteLine("dark="+night+" transparency="+level+" sample="+color);
+                                if(previous.HasValue&&(night?color.B<=previous.Value:color.R>=previous.Value))throw new Exception("Tint did not follow drag");
+                                previous=night?color.B:color.R;
+                            }
+                        }
+                        return;
+                    }
                     if(Array.IndexOf(args,"--menu")>=0){
                         panel.Hide();
                         var menu=panel.Tray;

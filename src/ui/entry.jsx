@@ -8,6 +8,7 @@ import {Popover,PopoverTrigger,PopoverContent,PopoverTitle} from '@ui-sdk/react/
 import {host,send,regions,shortNames,connected,money,primary,stamp,amount,timing,defaults,payload} from './live'
 
 const paths={
+ update:'M12 4v11m-4-4 4 4 4-4M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3',
  back:'M14.5 5 7.5 12l7 7',next:'m9 5 7 7-7 7',down:'m5 9 7 7 7-7',
  refresh:'M20 10a8 8 0 1 0-.8 6M20 4v6h-6',
  moon:'M20.3 14.1A8.5 8.5 0 0 1 9.9 3.7a8.5 8.5 0 1 0 10.4 10.4Z',
@@ -54,11 +55,11 @@ function Summary({p,used,now,view}){
  const secondary=extra&&amount(extra,used,now)
  const subtitle=r?(r.group!==p.name?r.group:''):p.starting?'':'余额'
  return <button className={'summary item'+(!r?' monetary':'')} data-act={'windows:'+p.id} onClick={view} title={'查看 '+p.name+' 的'+(r?'全部额度':'余额')}>
-  <span className="label"><Logo id={p.id}/><b>{p.name}</b><small title={p.account||undefined}>{p.stale?'上次 '+stamp(p.updatedAt):[p.plan||subtitle,p.account].filter(Boolean).join(' · ')}</small></span>
+  <span className="label"><Logo id={p.id}/><b>{p.name}</b><small title={[p.plan,p.account].filter(Boolean).join(' · ')||undefined}>{[p.plan||(p.stale?'':subtitle),p.stale?'上次 '+stamp(p.updatedAt):p.account].filter(Boolean).join(' · ')}</small></span>
   {r?<span className="primary"><span className="period">{r.period}</span><Value {...{r,used,now}}/></span>:<Balances p={p}/>}<Icon n="next"/>
   {r&&<>
    <Rail {...{r,used,now}}/>
-   <span className="meta"><Icon n="clock"/><span className="reset">{timing(r.reset,now)}</span>
+   <span className="meta">{p.plan&&<span className="compactPlan">{p.plan}</span>}<Icon n="clock"/><span className="reset">{timing(r.reset,now)}</span>
     {extra&&<span className={'secondary'+(extra.left<=20?' low':'')}>{extra.period} <b>{secondary==null?'—':secondary+'%'}</b></span>}
    </span>
   </>}
@@ -103,27 +104,28 @@ function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu}){
   </Popover>}
  </nav>
 }
-function AccountLine({p}){
- if(!p.account)return null
- return <div className="accountLine"><span>{p.account}</span><small>{p.plan}</small></div>
+function AccountLine({p,includePlan=false}){
+ if(!p.account)return includePlan&&p.plan?<div className="accountLine"><span>套餐</span><small>{p.plan}</small></div>:null
+ return <div className="accountLine"><span>{p.account}</span><small>{p.plan||p.membership}</small></div>
 }
 function OtherAccounts({p}){
  return p.otherAccounts?.map((name,i)=><div key={i} className="accountLine inactive"><span>{name}</span><small>未激活</small></div>)
 }
 function Connect({p,refresh,used,now}){
  const routes=regions[p.id]
- const state=!connected(p)&&['未登录','未订阅','登录已过期','无查询权限','未安装','未连接','暂无额度数据','未获取到额度'].includes(p.note)?p.note:''
+ const state=!connected(p)&&['未登录','未订阅','登录已过期','无查询权限','未安装','未连接','暂无额度数据','未获取到额度','未提供额度','未提供余额','已登录','仅历史账号','未安装额度查询组件','不限量'].includes(p.note)?p.note:''
  return <div className="connection">
   <div className="line"><b>{p.via}</b><small>{connected(p)?'已连接':state||(p.detected?'已安装':'未检测到')}</small></div>
-  <AccountLine p={p}/><OtherAccounts p={p}/>
+  <AccountLine p={p} includePlan/><OtherAccounts p={p}/>
   {p.alternate&&<Alternate p={p.alternate} used={used} now={now}/>}
+  {p.extraAccounts?.map((q,i)=><Alternate key={i} title={'账号 '+(i+2)} p={q} used={used} now={now}/>)}
   {!state&&p.note&&<p>{p.note}</p>}
-  {p.regions?.map(r=><p key={r.label}>{r.label} · {r.connected?'已连接':r.note||'未连接'}</p>)}
+  {p.regions?.map(r=><p key={r.label}>{[r.label,r.plan!==p.plan&&r.plan,r.connected?'已连接':r.note||'未连接'].filter(Boolean).join(' · ')}</p>)}
   {routes?<><div className="portals">
    {routes.map(([id,label])=><Action key={id} data-act={'region:'+id} onClick={()=>send('region:'+id)}>{label} ↗</Action>)}
    <Action className="accent" data-act={'authorize:'+p.id} onClick={()=>send('authorize:'+p.id)}>本机授权</Action>
   </div></>:
-  p.action&&(!p.detected||p.note?.includes('未安装'))&&<Action className="accent" data-act={'link:'+p.id} onClick={()=>send('link:'+p.id)}>官方安装指引 ↗</Action>}
+  p.action&&(!p.detected||p.note?.includes('未安装')||p.note==='未连接')&&<Action className="accent" data-act={'link:'+p.id} onClick={()=>send('link:'+p.id)}>官方安装指引 ↗</Action>}
   <Action data-act="refresh" onClick={refresh}>重新检测</Action>
  </div>
 }
@@ -139,8 +141,9 @@ function QuotaGroups({p,used,now}){
   </div>)}
  </section>)
 }
-function Alternate({p,used,now}){
- return <section className="alternate"><h3>默认目录</h3><AccountLine p={p}/>
+function Alternate({p,used,now,title='默认目录'}){
+ return <section className="alternate"><h3>{p.id>=7?p.account||title:title}</h3>{!(p.id>=7)&&<AccountLine p={p} includePlan/>}
+  {p.balances?.map(b=><div className="line funds" key={b.currency}><span>余额</span><strong className="balance">{money(b)}</strong></div>)}
   {p.note&&<p className="note">{p.note}</p>}
   <QuotaGroups {...{p,used,now}}/><OtherAccounts p={p}/>
  </section>
@@ -157,6 +160,7 @@ function Details({p,visible,used,now,toolbar,reload,status,go,turn,menu,setMenu,
     {p.balances.map(b=><div className="line funds" key={b.currency}><span>余额</span><strong className="balance">{money(b)}</strong></div>)}
     <QuotaGroups {...{p,used,now}}/><OtherAccounts p={p}/>
     {p.alternate&&<Alternate p={p.alternate} used={used} now={now}/>}
+    {p.extraAccounts?.map((q,i)=><Alternate key={i} title={'账号 '+(i+2)} p={q} used={used} now={now}/>)}
    </div>
   </div>
   {multiple?<PlatformNav {...{p,visible,used,now,motion,turn,menu,setMenu}} back={()=>go('home')}/>:<footer><Action data-act="home" onClick={()=>go('home')}><Icon n="back"/>返回总览</Action></footer>}
@@ -164,9 +168,38 @@ function Details({p,visible,used,now,toolbar,reload,status,go,turn,menu,setMenu,
 }
 
 function Switch({on}){return <span aria-hidden="true" className={'switch'+(on?' on':'')}/>}
+function Transparency({value,enabled,save}){
+ const input=useRef(null)
+ const [draft,preview]=useState(null)
+ const level=draft??value
+ useLayoutEffect(()=>{
+  if(draft===null)return
+  const surface=input.current.closest('.native')
+  surface.style.setProperty('--preview',draft/100)
+  return()=>surface.style.removeProperty('--preview')
+ },[draft])
+ // Native change commits once at the end of a drag. React onChange fires on every input.
+ useLayoutEffect(()=>{
+  const el=input.current
+  const commit=()=>{preview(null);save('transparency',el.valueAsNumber)}
+  el.addEventListener('change',commit)
+  return()=>el.removeEventListener('change',commit)
+ },[save])
+ return <label className="transparency" style={{'--fill':level+'%'}}>
+  <span>透明度</span>
+  <input ref={input} type="range" min="0" max="100" step="1" disabled={!enabled}
+   aria-label="透明度" aria-valuetext={level+'%'} value={level}
+   onInput={e=>preview(e.currentTarget.valueAsNumber)} onPointerUp={e=>{if(e.currentTarget.valueAsNumber===value)preview(null)}} onPointerCancel={()=>preview(null)} onBlur={()=>preview(null)}/>
+  <span aria-hidden="true">{enabled?level+'%':'已关闭'}</span>
+ </label>
+}
 function App(){
  const [data,setData]=useState(defaults)
  const [page,setPage]=useState('home')
+ const [login,setLogin]=useState('')
+ const [returnPage,setReturnPage]=useState('home')
+ const update=data.update||{}
+ const showUpdate=()=>{setReturnPage(page);go('update')}
  const [active,setActive]=useState(0)
  const [menu,setMenu]=useState(false)
  const [open,setOpen]=useState(true)
@@ -180,7 +213,7 @@ function App(){
  const p=items.find(q=>q.id===active)
  const go=value=>{setMenu(false);setPage(value)}
  const turn=id=>{setActive(id);go('detail')}
- const back=()=>{if(page==='home')send('hide');else go(page==='info'?'all':'home')}
+ const back=()=>{if(page==='home')send('hide');else go(page==='update'?returnPage:page==='confirmLogin'?'add':['info','add'].includes(page)?'all':'home')}
  const waitingForGoogle=!busy&&items[1]?.pending&&!hidden.includes(1)
  const status=cooldown||(busy?'正在刷新…':waitingForGoogle?'AG 刷新中':data.failed?'部分读取失败':time?(items.some(connected)?stamp(time)+' 更新':'未读到额度'):'暂未更新')
  const detailStatus=cooldown||(p?.stale?'上次 '+stamp(p.updatedAt):p?.updatedAt?stamp(p.updatedAt)+(p.pending?' · 刷新中':' 更新'):status)
@@ -203,6 +236,11 @@ function App(){
     setOpen(true)
    }else if(m.kind==='hide'){
     setMenu(false);setOpen(false)
+   }else if(m.kind==='login'){
+    setLogin(m.message)
+   }else if(m.kind==='update'||m.kind==='showUpdate'){
+    setData(old=>({...old,update:m.update}))
+    if(m.kind==='showUpdate'){setReturnPage('home');go('update');setOpen(true)}
    }else if(m.kind==='busy'){
     setData(old=>({...old,busy:true}))
    }else if(m.kind==='cooldown'){
@@ -256,8 +294,8 @@ function App(){
  const tabs=<GlassTabs aria-label="显示额度" className="mode" size="sm" value={used?'used':'left'} options={modes} onValueChange={v=>pref('used',v==='used')}/>
  const reload=<Tool icon="refresh" action="refresh" name="刷新额度" cl={busy?'spin':''} act={refresh}/>
  const empty=<div className="empty">{busy||waitingForGoogle?'正在读取本机额度…':'暂无可显示的额度'}<small>{busy||waitingForGoogle?'':'我的 AI · 连接状态'}</small></div>
- const title={all:'我的 AI',settings:'显示设置',about:'关于',info:p?.name}
- const toolbar=<header><h1><Mark/>Qrow</h1>{tabs}<Tool action="theme" icon={dark?'sun':'moon'} name="切换主题" act={()=>pref('dark',!dark)}/><Tool action="settings" icon="gear" name="显示设置" act={()=>go('settings')}/></header>
+ const title={all:'我的 AI',settings:'显示设置',about:'关于',info:p?.name,update:'版本更新',add:'添加账号',confirmLogin:'添加 '+p?.name+' 账号'}
+ const toolbar=<header><h1><Mark/>Qrow</h1>{update.tag&&<Tool action="update" icon="update" name={'更新至 '+update.tag} cl="newRelease" act={showUpdate}/>}{tabs}<Tool action="theme" icon={dark?'sun':'moon'} name="切换主题" act={()=>pref('dark',!dark)}/><Tool action="settings" icon="gear" name="显示设置" act={()=>go('settings')}/></header>
  function home(){
   return <>
    {toolbar}
@@ -271,10 +309,37 @@ function App(){
   return <>
    <header><Tool action="back" icon="back" name="返回" act={back}/><h1>{title[page]}</h1><Action data-act="home" onClick={()=>go('home')}>完成</Action></header>
    <div className="scroll content"><div className="natural forms">
+    {page==='all'&&<Action data-act="add" onClick={()=>go('add')}>添加账号<Icon n="next"/></Action>}
+    {page==='add'&&<>
+     {login&&<p role="status">{login}</p>}
+     {items.filter(q=>q.id!==4).map(q=><Action key={q.id} data-act={'add:'+q.id} onClick={()=>{
+      if(q.independent||q.id===0){setActive(q.id);go('confirmLogin')}
+      else if(regions[q.id])send('authorize:'+q.id)
+      else send('guide:'+q.id)
+     }}><Logo id={q.id}/>{q.name}<small>{q.independent||q.id===0?'独立登录':regions[q.id]?'本机授权':'登录指引 ↗'}</small></Action>)}
+     <Action onClick={()=>{refresh();go('all')}}>重新检测</Action>
+    </>}
+    {page==='confirmLogin'&&<section className="release">
+     <p>用独立目录登录 {p?.name}，保留当前账号。登录时请保持 Qrow 运行。</p>
+     <div className="line"><Action onClick={back}>取消</Action>
+      <Action className="accent" data-act="addAccount" onClick={()=>{setLogin('正在打开登录…');go('add');send('addAccount:'+p.id)}}>继续登录</Action>
+     </div>
+    </section>}
+    {page==='update'&&<section className="release">
+     <div className="line"><b>Qrow {update.tag||update.version}</b><small>当前版本 {update.version}</small></div>
+     {update.tag&&<><h3>更新内容</h3><p dir="auto">{update.notes||'未提供更新说明'}</p></>}
+     {update.message&&<small role="status">{update.message}</small>}
+     <div className="line">
+      {update.downloading?<Action disabled={update.message==='正在安装'} data-act="cancelUpdate" onClick={()=>send('cancelUpdate')}>取消下载</Action>:<>
+       <Action data-act="dismissUpdate" onClick={back}>取消</Action>
+       {update.tag&&<Action className="accent" disabled={update.checking} data-act="installUpdate" onClick={()=>send('installUpdate:'+update.tag)}>确认更新</Action>}
+      </>}
+     </div>
+    </section>}
     {page==='all'&&(items.length?<>
      {items.map(q=><div className="device" key={q.id}>
       <Action data-act={'info:'+q.id} onClick={()=>{setActive(q.id);go('info')}}><Logo id={q.id}/>
-       <span className="providerName"><b>{q.name}</b><small>{connected(q)?q.via:q.note||q.via}</small></span>
+       <span className="providerName"><b>{q.name}</b><small>{[q.plan||q.membership,q.account||(connected(q)?(q.name===q.via?'':q.via):q.note||q.via)].filter(Boolean).join(' · ')}</small></span>
        {!connected(q)&&<span className="tag">{regions[q.id]?'连接':q.detected?'查看原因':'安装指引'}</span>}<Icon n="next"/>
       </Action>
       {connected(q)&&<Action className="visibility" data-act={'visible:'+q.id} aria-label={'显示 '+q.name} aria-pressed={!hidden.includes(q.id)} onClick={()=>toggle(q.id)}><Switch on={!hidden.includes(q.id)}/></Action>}
@@ -286,20 +351,23 @@ function App(){
     </>}
     {page==='settings'&&<>
      <p>弹窗宽度</p><Choices label="弹窗宽度" options={['自动','宽版','紧凑','窄版']} value={Math.max(0,widthValues.indexOf(width))} change={i=>pref('width',widthValues[i])}/>
+     <Transparency value={data.transparency} enabled={data.glassEnabled} save={pref}/>
      {[['strip','任务栏显示',strip],['dark','深色模式',dark],['motion','流光动效',motion]].map(([key,label,on])=>
       <Action key={key} data-act={key} aria-pressed={on} onClick={()=>pref(key,!on)}>{label}<Switch on={on}/></Action>)}
      <Action data-act="interval" onClick={()=>pref('interval',({1:5,5:10,10:15,15:1})[interval])}>自动刷新<small>{interval} 分钟</small></Action>
      <Action data-act="all" onClick={()=>go('all')}>我的 AI <Icon n="next"/></Action>
+     <Action data-act="updates" aria-pressed={data.updates!==false} onClick={()=>pref('updates',data.updates===false)}>自动检查更新<Switch on={data.updates!==false}/></Action>
+     <Action data-act="checkUpdate" disabled={update.checking} onClick={()=>update.tag?showUpdate():send('checkUpdate')}>检查更新<small role="status">{update.checking?'正在检查…':update.tag||update.message||update.version}</small></Action>
      <Action onClick={()=>go('about')}>关于 <Icon n="next"/></Action>
      <div className="line"><Action data-act="refresh" onClick={refresh}>重新检测</Action><Action data-act="quit" onClick={()=>send('quit')}>退出程序</Action></div>
     </>}
-    {page==='about'&&<div className="about"><Mark/><h2>Qrow</h2><p>1.0 · Windows 11</p></div>}
+    {page==='about'&&<div className="about"><Mark/><h2>Qrow</h2><p>{update.version||'1.0'} · Windows 11</p></div>}
    </div></div>
   </>
  }
  if(!open)return null
  const detail=page==='detail'&&p&&visible.includes(p)
- return <div className={'stage native'+(motion?'':' still')} data-surface="轻透">
+ return <div className={'stage native'+(motion?'':' still')} data-surface="轻透" style={{'--transparency':data.glassEnabled?data.transparency/100:0}}>
   <div className="frame">
    <GlassCard className={'quota-shell shell '+(page==='home'?'main':detail?'details':'other')} {...glass}>
     <span className="dust" aria-hidden="true"/>

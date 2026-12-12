@@ -1,0 +1,83 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+
+namespace Quota {
+internal static class SignInTests {
+    static void Check(bool ok,string operation){
+        if(!ok)throw new InvalidOperationException(operation);
+    }
+    public static void Main(){
+        // No login process starts in this test, even if a real CLI is installed.
+        Check(!SignIn.Busy&&SignIn.Label(0)=="添加账号","initial action");
+        foreach(int id in new[]{0,2}){
+            Check(SignIn.Independent(id)&&SignIn.Label(id)=="添加账号","independent login");
+            Check(new Uri(SignIn.Guide(id)).Scheme=="https","official fallback");
+        }
+        foreach(int id in new[]{1,3,5,6}){
+            Check(!SignIn.Independent(id)&&SignIn.Label(id)=="官方登录指引","guide only");
+            Check(SignIn.ProfileKey(id)==""&&!SignIn.ExtraHomes(id).Any(),"no default profile fallback");
+            Check(new Uri(SignIn.Guide(id)).Scheme=="https","official HTTPS");
+        }
+        foreach(int id in new[]{-1,4,7,8,9,10,999})
+            Check(SignIn.Label(id)==""&&SignIn.Guide(id)=="","unavailable route");
+        Check(SignIn.Supported("Commands:\n  login       Manage login\n  app-server  Start server"),"capability");
+        Check(!SignIn.Supported("  login-status Check login\n  app-server Start")&&
+            !SignIn.Supported("  login Manage login\n  something-else"),"misleading capability");
+        var command=SignIn.Command("codex.exe","isolated",false);
+        Check(command.Arguments=="login"&&!command.UseShellExecute&&command.CreateNoWindow,"fixed command");
+        Check(command.WorkingDirectory=="isolated"&&command.EnvironmentVariables["CODEX_HOME"]=="isolated","single isolated home");
+        Check(!command.RedirectStandardOutput&&!command.RedirectStandardError&&command.RedirectStandardInput,"login output");
+        foreach(string key in new[]{"OPENAI_API_KEY","CODEX_ACCESS_TOKEN","BROWSER","GH_TOKEN","OPENAI_BASE_URL","AIQUOTA_TEST_KEY"})
+            Check(command.EnvironmentVariables[key]==null,"inherited credential or override");
+        Check(SignIn.Command("codex.exe","isolated",true).Arguments=="--help","help only");
+        var claude=SignIn.Command("claude.exe","profile",false,2);
+        Check(claude.Arguments=="auth login --claudeai"&&!claude.UseShellExecute&&!claude.CreateNoWindow,"official Claude login");
+        Check(claude.WorkingDirectory=="profile"&&claude.EnvironmentVariables["CLAUDE_CONFIG_DIR"]=="profile","Claude home");
+        Check(!claude.RedirectStandardInput&&!claude.RedirectStandardOutput&&!claude.RedirectStandardError,"private Claude interaction");
+        foreach(string key in new[]{"CODEX_HOME","ANTHROPIC_BASE_URL","ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN","CLAUDE_CODE_OAUTH_TOKEN","BROWSER","NODE_OPTIONS"})
+            Check(claude.EnvironmentVariables[key]==null,"inherited Claude credential or override");
+        bool blocked=false;
+        try{SignIn.Command("agy.exe","isolated",false,1);}catch(ArgumentException){blocked=true;}
+        Check(blocked,"unsupported home cannot launch");
+        blocked=false;
+        try{SignIn.Command("claude.exe","",false,2);}catch(ArgumentException){blocked=true;}
+        Check(blocked,"empty Claude home");
+        const string empty="{\"loggedIn\":false,\"configDirectory\":\"C:/private/隔离\"}";
+        string active=empty.Replace("false","true");
+        Check(SignIn.ClaudeStatus(empty,@"C:\private\隔离",false)&&SignIn.ClaudeStatus(active,@"C:\private\隔离",true),"verified profile");
+        Check(!SignIn.ClaudeStatus(empty,@"C:\private\隔离",true)&&!SignIn.ClaudeStatus(active,@"C:\private\隔离",false),"wrong login state");
+        foreach(var json in new[]{null,"","{}","{","{\"loggedIn\":false}",empty.Replace("false","\"false\""),empty.Replace("隔离","default"),empty.Replace("隔离","隔离2")})
+            Check(!SignIn.ClaudeStatus(json,@"C:\private\隔离",false),"unexpected fallback");
+        var root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"signin-test-"+Guid.NewGuid().ToString("N"));
+        var folders=new List<string>();
+        string Create(string name){
+            var path=Path.Combine(root,name);
+            LocalData.Prepare(path);
+            folders.Add(path);
+            return path;
+        }
+        try{
+            Check(SignIn.CompletedHomes(root).Length==0,"absent root");
+            LocalData.Prepare(root);
+            SignIn.RecordCompletion(Create("not-a-profile"),0);
+            var failed=Create(Guid.NewGuid().ToString("N"));
+            SignIn.RecordCompletion(failed,1);
+            Check(!File.Exists(Path.Combine(failed,".ready")),"cancelled sign-in");
+            var malformed=Create(Guid.NewGuid().ToString("N"));
+            File.WriteAllText(Path.Combine(malformed,".ready"),"invalid");
+            Check(!SignIn.CompletedHomes(root).Any(),"malformed marker");
+            var completed=Create(Guid.NewGuid().ToString("N"));
+            SignIn.RecordCompletion(completed,0);
+            Check(SignIn.CompletedHomes(root).Single()==completed,"only completed homes");
+            for(int i=0;i<5;i++)SignIn.RecordCompletion(Create(Guid.NewGuid().ToString("N")),0);
+            Check(SignIn.CompletedHomes(root).Length==4,"profile cap");
+        }finally{
+            foreach(var path in folders){File.Delete(Path.Combine(path,".ready"));Directory.Delete(path);}
+            if(Directory.Exists(root))Directory.Delete(root);
+        }
+        Console.WriteLine("Sign-in PASS: Codex + Claude, fixed commands, status guards, profile isolation, no inherited credentials, guides, completion and four-account cap.");
+    }
+}
+}

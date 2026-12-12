@@ -1,4 +1,5 @@
 using System.Reflection;
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 [assembly: AssemblyProduct("Qrow")]
 [assembly: AssemblyVersion("1.0.0.0")]

@@ -18,6 +18,17 @@ class Probe {
         }
     }
     static async Task GoogleChecks(){
+        var tierInput=new StringReader("{\"id\":1,\"result\":{\"protocolVersion\":1}}\n{\"id\":2,\"result\":{\"_meta\":{\"antigravity\":{\"tier\":{\"name\":\"Google AI Pro\"}}}}}");
+        var tierRequest=new StringWriter();
+        Check(await Readers.TierExchange(tierInput,tierRequest,"test")=="Google AI Pro");
+        Check(tierRequest.ToString().Contains("session/new")&&!tierRequest.ToString().Contains("prompt"));
+        var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
+        Check(Readers.AgyTier(serializer.DeserializeObject(@"{""_meta"":{""antigravity"":{""tier"":{""id"":""free-tier""}}}}"))=="Free");
+        Check(Readers.AgyTier(serializer.DeserializeObject(@"{""description"":""Pro"",""tier"":""Free""}"))=="");
+        var primary=new Provider(7,"DeepSeek","",true);
+        var secondary=new Provider(7,"DeepSeek","",true){account="账号 2",balances={new Balance{currency="CNY",amount="0.07"}}};
+        primary.extraAccounts.Add(secondary);
+        Check(primary.WithAvailableAccount()==secondary&&secondary.extraAccounts.Count==0&&secondary.account=="账号 2");
         const string head=@"{""status"":""SUCCESS"",""num_turns"":0,""command"":{""name"":""usage"",""data"":{""groups"":[{""buckets"":[{""id"":""gemini-5h"",""window"":""5h"",""remaining_fraction"":0.58}";
         const string tail="]}]}}}";
         var early=await Readers.GoogleOutput(new Chunks(head,"]}","]}", "}}\n"));
@@ -80,6 +91,96 @@ class Probe {
         Check(Load(who,new{rateLimits=new{primary=new{usedPercent=0}}}).Primary().left==100);
         Console.WriteLine("Codex masked accounts, profile mismatch, primary bucket and explicit zero PASS");
     }
+    static void AccountChecks(){
+        IdentityChecks();
+        Check(Readers.AdvertisesAccount(1,"  login          Sign in",false));
+        Check(Readers.AdvertisesAccount(1,"  --status  Check status",true));
+        Check(!Readers.AdvertisesAccount(1,"  --status-update   Update\n  usage Show --status",true));
+        Check(Readers.AdvertisesAccount(2,"  auth  Manage authentication",false));
+        Check(Readers.AdvertisesAccount(2,"  status [options] Show auth status",true));
+        Check(!Readers.AdvertisesAccount(2,"  login  Sign in\n  logout  Sign out",true));
+        Check(Readers.GoogleAccount("Signed in as tester@example.invalid (Google OAuth).\r\n")=="te•••r@example.invalid");
+        Check(Readers.GoogleAccount("Signed in as tester@example.invalid (Google OAuth)")=="te•••r@example.invalid");
+        Check(Readers.GoogleAccount("Warning\nSigned in as tester@example.invalid (Google OAuth)")=="");
+        Check(Readers.GoogleAccount("Signed in as user (Google OAuth)")=="");
+        var gemini=new Provider(5,"Gemini","Gemini",true);
+        Readers.GeminiAccounts(gemini,Readers.Json(new{active="tester@example.invalid",
+            old=new[]{"tester@example.invalid","other@example.invalid","other@example.invalid","junk","not a label@example.invalid"}}));
+        Check(gemini.note=="未提供额度"&&gemini.account=="te•••r@example.invalid"&&!gemini.HasValue());
+        Check(gemini.otherAccounts.SequenceEqual(new[]{"ot•••r@example.invalid"}));
+        Check(!Readers.Json(gemini).Contains("tester@")&&!Readers.Json(gemini).Contains("other@"));
+        var old=new Provider(5,"Gemini","Gemini",false);
+        Readers.GeminiAccounts(old,@"{""active"":null,""old"":[""older@example.invalid""]}");
+        Check(old.account==""&&old.otherAccounts.Count==1&&old.note=="仅历史账号"&&!old.HasValue());
+        var claude=new Provider(2,"Claude","Claude",true);
+        Readers.ClaudeAuth(claude,@"{""loggedIn"":true,""authMethod"":""oauth_token""}",0);
+        Readers.ClaudeUsage(claude,@"{""rate_limits_available"":false,""subscription_type"":null,""session"":{""total_cost_usd"":1.4}}");
+        Check(claude.signedIn==true&&claude.note=="未提供额度"&&!claude.HasValue()&&claude.plan=="");
+        var free=new Provider(2,"Claude","Claude",true);
+        Readers.ClaudeAuth(free,@"{""loggedIn"":true,""email"":""tester@example.invalid"",""subscriptionType"":""free""}",0);
+        Readers.ClaudeUsage(free,@"{""rate_limits_available"":false}");
+        Check(free.note=="未订阅"&&free.account=="te•••r@example.invalid"&&!free.HasValue());
+        var absent=new Provider(2,"Claude","Claude",true);
+        Readers.ClaudeAuth(absent,@"{""loggedIn"":false,""email"":""tester@example.invalid""}",1);
+        Check(absent.note=="未登录"&&absent.account==""&&absent.signedIn==false);
+        var paid=new Provider(2,"Claude","Claude",true);
+        Readers.ClaudeUsage(paid,@"{""subscription_type"":""max"",""rate_limits"":{""five_hour"":{""utilization"":12}}}");
+        Check(paid.plan=="Max"&&paid.Primary().left==88&&paid.note=="");
+        Console.WriteLine("Account command capability, masked labels, account history and explicit subscription state PASS");
+    }
+    static void IdentityChecks(){
+        Check(Readers.Error("HTTP 403: use gh auth login")=="无查询权限");
+        Check(Readers.Error("HTTP 404: login status unavailable")=="未获取到额度");
+        Check(Readers.Error("login status timed out")==Readers.QueryFailure);
+        Check(Readers.Error("not signed in")=="未登录"&&Readers.Error("HTTP 401")=="授权无效");
+        Check(Readers.Error("not subscribed")=="未订阅"&&Readers.Error("request 14291 failed")!=Readers.RateLimited);
+        Provider Status(string name){
+            var p=new Provider(1,"Antigravity","",true);
+            Readers.GoogleAuth(p,"Signed in as "+name+"@example.invalid (Google OAuth).",0);
+            return p;
+        }
+        var first=Status("tester");var other=Status("tegger");
+        Check(first.account==other.account&&first.accountKey!=""&&first.accountKey!=other.accountKey);
+        Check(!Readers.Json(first).Contains(first.accountKey)&&!Readers.Json(first).Contains("tester@"));
+        Provider Reading()=>new Provider(1,"Antigravity","",true){rows={new Bucket{left=45}}};
+        var unchanged=Reading();Readers.ConfirmIdentity(unchanged,first,Status("TESTER"));
+        Check(unchanged.HasValue()&&unchanged.account==first.account);
+        var switched=Reading();Readers.ConfirmIdentity(switched,first,other);
+        Check(!switched.HasValue()&&switched.account==""&&switched.note.Contains("变化"));
+        other.note=Readers.QueryFailure;
+        Check(!RefreshPolicy.Merge(unchanged,other).HasValue());
+        var unknown=new Provider(1,"Antigravity","",true);
+        var incomplete=Reading();Readers.ConfirmIdentity(incomplete,unknown,first);
+        Check(incomplete.account==""&&incomplete.HasValue());
+        Readers.GoogleAuth(unknown,"Not logged in",1);
+        Readers.ConfirmIdentity(incomplete,first,unknown);
+        Check(!incomplete.HasValue()&&incomplete.note=="未登录");
+        var claude=new Provider(2,"Claude","",true);
+        Readers.ClaudeAuth(claude,@"{""loggedIn"":true,""email"":""tester@example.invalid"",""subscriptionType"":""pro""}",0);
+        Readers.ClaudeUsage(claude,@"{""email"":""tegger@example.invalid"",""rate_limits"":{""five_hour"":{""utilization"":0}}}");
+        Check(claude.account==""&&claude.plan==""&&!claude.HasValue()&&claude.note.Contains("变化"));
+        var gemini=new Provider(5,"Gemini","",true);
+        Readers.GeminiAccounts(gemini,Readers.Json(new{active="tester@example.invalid",
+            old=new[]{"tester@example.invalid","tegger@example.invalid","TEGGER@example.invalid"}}));
+        Check(gemini.otherAccounts.Count==1&&gemini.otherAccounts[0]!=gemini.account);
+        first.plan="Google AI Pro";other.plan="Google AI Pro";
+        Check(Readers.GoogleMembership(gemini,first)=="Google AI Pro"&&Readers.GoogleMembership(gemini,other)=="");
+        first.stale=true;
+        Check(Readers.GoogleMembership(gemini,first)==""&&!gemini.HasValue());
+        var github=new Provider(3,"Copilot","",true);
+        Readers.Github(github,@"{""quota_snapshots"":{""chat"":{""unlimited"":true},""premium_interactions"":{""entitlement"":0}}}");
+        Check(github.note=="对话不限量"&&!github.HasValue());
+        foreach(var item in new[]{(1,"AGY_HOME"),(2,"CLAUDE_CONFIG_DIR"),(3,"GH_CONFIG_DIR"),(6,"GROK_HOME")}){
+            var psi=new ProcessStartInfo{UseShellExecute=false};
+            psi.EnvironmentVariables[item.Item2]=@"\\server\share\profile";
+            Check(!Readers.ConfigureProfile(psi,item.Item1)&&psi.EnvironmentVariables[item.Item2]==null);
+            psi.EnvironmentVariables[item.Item2]="relative";
+            Check(!Readers.ConfigureProfile(psi,item.Item1));
+            psi.EnvironmentVariables["GH_TOKEN"]="fixture";
+            Check(Readers.ConfigureProfile(psi,item.Item1)&&psi.EnvironmentVariables["GH_TOKEN"]==null);
+        }
+        Console.WriteLine("Login state, masked collisions, account switches, custom profile isolation and scoped quotas PASS");
+    }
     static void Main(string[] args){
         Console.OutputEncoding=Encoding.UTF8;
         if(args.Contains("--codex")){
@@ -107,6 +208,7 @@ class Probe {
         }
         GoogleChecks().GetAwaiter().GetResult();
         CodexChecks();
+        AccountChecks();
         var meter=new Provider(0,"test","",true);
         var sources=new[]{meter};
         Check(RefreshPolicy.Next(1000,5,sources)==1300);
@@ -187,6 +289,29 @@ class Probe {
         Check(t.rows.Count==2&&t.rows[0].left==0&&t.rows[1].left==100&&t.rows[1].reset==null);
         t.rows.Clear();
         Readers.Github(t,@"{""quota_snapshots"":{""premium_interactions"":{""entitlement"":0,""percent_remaining"":0}}}");
+        var github=new Provider(3,"Copilot","GitHub",true);
+        Readers.Github(github,@"{""login"":""example-user"",""quota_snapshots"":{""premium_interactions"":{""entitlement"":0,""percent_remaining"":100},""chat"":{""entitlement"":40,""remaining"":10},""completions"":{""entitlement"":20,""percent_remaining"":0,""has_quota"":false}}}");
+        Check(github.rows.Count==2&&github.Primary().group=="对话"&&github.Primary().left==25&&github.rows[1].left==0);
+        Check(github.account=="@e•••r"&&!Readers.Json(github).Contains("example-user"));
+        Readers.GithubAccounts(github,Readers.Json(new[]{new{login="example-user",active=true,state="success"},new{login="another-name",active=false,state="success"}}));
+        Check(github.otherAccounts.Count==1&&!Readers.Json(github).Contains("another-name"));
+        var tier=new Provider(3,"Copilot","GitHub",true);
+        Readers.Github(tier,@"{""copilot_plan"":""individual"",""access_type_sku"":""free_limited_copilot""}");
+        Check(tier.plan=="Free"&&!tier.HasValue());
+        Readers.Github(tier,@"{""copilot_plan"":""individual""}");
+        Check(tier.plan=="");
+        Readers.Github(tier,@"{""copilot_plan"":""pro_plus""}");
+        Check(tier.plan=="Pro+");
+        Readers.Github(tier,@"{""copilot_plan"":""free""}");
+        Check(tier.plan=="Free");
+        var regional=new Provider(9,"ZCode","",true);
+        foreach(var route in Readers.Routes.Where(r=>r.Id==9)){
+            var region=new Provider(9,"ZCode","",true);
+            Readers.ParsePlan(region,Readers.Json(new{data=new{level=regional.regions.Count==0?"free":"pro",limits=new[]{new{type="TOKENS_LIMIT",unit=3,percentage=50}}}}));
+            Readers.MergeRegion(regional,region,route);
+        }
+        Check(regional.plan==""&&regional.rows[0].group.Contains("Free")&&regional.rows[1].group.Contains("Pro"));
+        Console.WriteLine("Copilot free SKU, independent windows, masked login, depleted allowance and region-specific plans PASS");
         Check(t.rows.Count==0);
         Readers.OpenAI(t,@"{""result"":{""rateLimits"":{""planType"":""prolite"",""primary"":{""usedPercent"":10,""windowDurationMins"":10080},""secondary"":null}}}");
         Check(t.rows.Count==1&&t.Primary().left==90&&t.Primary().period=="每周"&&t.plan=="Pro 100");

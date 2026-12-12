@@ -8,6 +8,10 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Linq;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Security.Principal;
+using System.Threading;
 
 namespace Quota {
 internal sealed class Setup:Form {
@@ -16,7 +20,6 @@ internal sealed class Setup:Form {
     readonly Label pathLabel=new Label{Text="安装位置",Bounds=new Rectangle(26,105,200,26),ForeColor=Ink};
     readonly TextBox location=new TextBox{ReadOnly=true,Multiline=true,BorderStyle=BorderStyle.None,BackColor=Color.White,ForeColor=Color.FromArgb(74,78,89),Font=new Font("Segoe UI",10),Bounds=new Rectangle(28,138,352,42),AccessibleName="安装位置",TabStop=true};
     readonly Command change=new Command("更改",313,71){Bounds=new Rectangle(313,99,71,31)};
-    readonly string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Qrow.lnk");
     static readonly Color Ink=Color.FromArgb(20,20,22);
     static readonly Color Blue=Color.FromArgb(47,104,190);
     static GraphicsPath Shape(float x,float y,float w,float h,float radius){
@@ -52,7 +55,7 @@ internal sealed class Setup:Form {
         readonly bool primary;
         public Command(string label,int left,int width,bool accent=false){
             primary=accent;Text=label;Cursor=Cursors.Hand;FlatStyle=FlatStyle.Flat;DoubleBuffered=true;
-            BackColor=Color.White;Bounds=new Rectangle(left,258,width,44);
+            BackColor=Color.White;Bounds=new Rectangle(left,304,width,44);
             FlatAppearance.MouseOverBackColor=FlatAppearance.MouseDownBackColor=Color.Transparent;
         }
         protected override void OnPaint(PaintEventArgs e){
@@ -76,8 +79,9 @@ internal sealed class Setup:Form {
             if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-6,-6),primary?Color.White:Ink,primary?Ink:Color.White);
         }
     }
-    readonly Choice launch=new Choice("安装后启动 Qrow",186){Checked=true};
-    readonly Label status=new Label{Left=26,Top=232,Width=356,Height=23,ForeColor=Color.DimGray,BackColor=Color.Transparent};
+    readonly Choice desktop=new Choice("创建桌面快捷方式",186){Checked=true};
+    readonly Choice launch=new Choice("安装后启动 Qrow",232){Checked=true};
+    readonly Label status=new Label{Left=26,Top=278,Width=356,Height=23,ForeColor=Color.DimGray,BackColor=Color.Transparent};
     readonly Command start=new Command("安装 Qrow",24,360,true);
     readonly Command remove=new Command("卸载",24,94);
     readonly Command cancel=new Command("关闭",362,32){DialogResult=DialogResult.Cancel,Bounds=new Rectangle(362,12,32,32),AccessibleName="关闭"};
@@ -95,16 +99,16 @@ internal sealed class Setup:Form {
     }
     protected override void OnMouseDown(MouseEventArgs e){
         base.OnMouseDown(e);
-        if(e.Button==MouseButtons.Left&&e.Y<ClientSize.Height*0.29){
+        if(e.Button==MouseButtons.Left&&e.Y<ClientSize.Height*0.25){
             ReleaseCapture();SendMessage(Handle,0x00A1,new IntPtr(2),IntPtr.Zero);
         }
     }
     protected override void OnPaintBackground(PaintEventArgs e){
         var g=e.Graphics;var state=g.Save();
-        g.ScaleTransform(ClientSize.Width/408f,ClientSize.Height/326f);
+        g.ScaleTransform(ClientSize.Width/408f,ClientSize.Height/372f);
         g.SmoothingMode=SmoothingMode.AntiAlias;g.InterpolationMode=InterpolationMode.HighQualityBicubic;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-        g.FillRectangle(Brushes.White,0,0,408,326);
+        g.FillRectangle(Brushes.White,0,0,408,372);
         using(var haze=new LinearGradientBrush(new Rectangle(0,0,408,108),Color.FromArgb(243,244,247),Color.White,90f))
             g.FillRectangle(haze,0,0,408,108);
         // Fine contour lines fade into the white body of the window.
@@ -134,25 +138,26 @@ internal sealed class Setup:Form {
         using(var image=Image.FromStream(stream))logo=new Bitmap(image);
         SuspendLayout();DoubleBuffered=true;Font=new Font("Microsoft YaHei UI",10);
         AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
-        StartPosition=FormStartPosition.CenterScreen;ClientSize=new Size(408,326);BackColor=Color.White;
+        StartPosition=FormStartPosition.CenterScreen;ClientSize=new Size(408,372);BackColor=Color.White;
         MaximizeBox=false;FormBorderStyle=FormBorderStyle.None;
-        Controls.AddRange(new Control[]{pathLabel,change,location,launch,status,remove,cancel,start});
+        Controls.AddRange(new Control[]{pathLabel,change,location,desktop,launch,status,remove,cancel,start});
         AcceptButton=start;CancelButton=cancel;cancel.Click+=(s,e)=>Close();
+#if SETUP_PREVIEW
+        installed=false;folder=@"D:\Apps\Qrow";
+#else
         string recorded=null;
         try{recorded=LocalData.LoadInstallDir(LocalData.Folder);}catch{status.Text="无法读取上次安装位置";}
         var legacy=Path.Combine(Detection.Local,"Programs","AIQuotaWin");
         if(recorded!=null)folder=recorded;
         else if(File.Exists(Path.Combine(legacy,"Qrow.exe")))folder=legacy;
         installed=File.Exists(Path.Combine(folder,"Qrow.exe"));
-#if SETUP_PREVIEW
-        installed=false;folder=@"D:\Apps\Qrow";
 #endif
         location.Text=folder;
         location.TextChanged+=(s,e)=>location.ScrollBars=location.GetLineFromCharIndex(Math.Max(0,location.TextLength-1))>1?ScrollBars.Vertical:ScrollBars.None;
         Shown+=(s,e)=>{location.ScrollBars=location.GetLineFromCharIndex(Math.Max(0,location.TextLength-1))>1?ScrollBars.Vertical:ScrollBars.None;start.Focus();};
         change.Visible=!installed;change.Click+=(s,e)=>SelectFolder();
         remove.Visible=installed;
-        if(installed){Text="Qrow 更新";start.Text="更新 Qrow";start.Bounds=new Rectangle(128,258,256,44);launch.Text="更新后启动 Qrow";}
+        if(installed){Text="Qrow 更新";start.Text="更新 Qrow";start.Bounds=new Rectangle(128,304,256,44);launch.Text="更新后启动 Qrow";}
         start.Click+=(s,e)=>Run(false);
         remove.Click+=(s,e)=>{if(MessageBox.Show("卸载 Qrow？保留本机授权和偏好。","Qrow",MessageBoxButtons.YesNo)==DialogResult.Yes)Run(true);};
         FormClosing+=(s,e)=>e.Cancel=active;
@@ -225,80 +230,321 @@ internal sealed class Setup:Form {
         void SetRelativePath();void Resolve();
         void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
     }
-    static void Shortcut(string target,string shortcut,bool remove){
-        var item=(IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+    static string UserLink(Environment.SpecialFolder folder){
         try{
+            var dir=Environment.GetFolderPath(folder,Environment.SpecialFolderOption.DoNotVerify);
+            return String.IsNullOrEmpty(dir)?null:Path.Combine(dir,"Qrow.lnk");
+        }catch{return null;}
+    }
+    // Keep unknown links and user-customized icons/arguments intact. Never use
+    // Resolve: the raw target is sufficient and resolution could raise shell UI.
+    static bool Shortcut(string target,string shortcut,bool wanted){
+        if(String.IsNullOrEmpty(shortcut))return !wanted;
+        IShellLinkW item=null;
+        try{
+            LocalData.Validate(shortcut);
+            bool exists=File.Exists(shortcut);
+            if(!exists&&!wanted)return true;
+            item=(IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
             var file=(System.Runtime.InteropServices.ComTypes.IPersistFile)item;
             string path=Path.Combine(target,"Qrow.exe");
-            if(remove){
+            if(exists){
                 file.Load(shortcut,0);
                 var actual=new System.Text.StringBuilder(32768);
                 item.GetPath(actual,actual.Capacity,IntPtr.Zero,4);
-                if(String.Equals(actual.ToString(),path,StringComparison.OrdinalIgnoreCase))File.Delete(shortcut);
+                if(!String.Equals(actual.ToString(),path,StringComparison.OrdinalIgnoreCase))return !wanted;
+                if(!wanted)File.Delete(shortcut);
             }else{
                 item.SetPath(path);item.SetWorkingDirectory(target);item.SetDescription("Qrow · AI 额度");
-                file.Save(shortcut,true);
+                // Atomic, non-replacing publish if a same-name link appears during installation.
+                string temp=Path.Combine(Path.GetDirectoryName(shortcut),"Qrow-"+Guid.NewGuid().ToString("N")+".lnk");
+                file.Save(temp,true);
+                try{File.Move(temp,shortcut);}
+                catch{File.Delete(temp);throw;}
             }
-        }finally{Marshal.FinalReleaseComObject(item);}
+            return true;
+        }catch{return false;}
+        finally{if(item!=null)Marshal.FinalReleaseComObject(item);}
     }
-    static void Install(string target,string shortcut){
+    static string Shortcuts(string target,string menu,string desk,bool installed,bool createDesktop){
+        bool menuOk=Shortcut(target,menu,installed);
+        bool deskOk=Shortcut(target,desk,installed&&createDesktop);
+        if(menuOk&&deskOk)return "";
+        return (menuOk?"桌面":deskOk?"开始菜单":"桌面和开始菜单")+"快捷方式未更改，请检查写入权限或同名文件。";
+    }
+    static void Extract(string target,Stream payload){
         ValidateFolder(target);Directory.CreateDirectory(target);
-        using(var zip=new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"),ZipArchiveMode.Read)){
+        using(var zip=new ZipArchive(payload,ZipArchiveMode.Read)){
             foreach(var e in zip.Entries){
-                if(e.Name!=e.FullName||e.Name.Contains(":"))throw new InvalidDataException();
+                if(e.Name==""||e.Name!=e.FullName||e.Name.Contains(":")||e.Name=="."||e.Name=="..")throw new InvalidDataException();
                 var dest=Path.Combine(target,e.Name);
                 if(File.Exists(dest)&&(File.GetAttributes(dest)&FileAttributes.ReparsePoint)!=0)throw new IOException();
                 e.ExtractToFile(dest,true);
             }
         }
-        Shortcut(target,shortcut,false);
     }
-    static void Uninstall(string target,string shortcut){
+    static string Install(string target,string menu,string desk,bool createDesktop){
+        Extract(target,Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"));
+        return Shortcuts(target,menu,desk,true,createDesktop);
+    }
+    static string Uninstall(string target,string menu,string desk){
         ValidateFolder(target);
-        if(File.Exists(shortcut))Shortcut(target,shortcut,true);
+        string warning=Shortcuts(target,menu,desk,false,false);
         using(var zip=new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"),ZipArchiveMode.Read))
             foreach(var entry in zip.Entries)if(entry.FullName==entry.Name)File.Delete(Path.Combine(target,entry.Name));
         if(Directory.Exists(target)&&!Directory.EnumerateFileSystemEntries(target).Any())Directory.Delete(target);
+        return warning;
     }
     void Run(bool deleting){
         if(active)return;
         if(System.Threading.Mutex.TryOpenExisting(@"Local\AIQuotaWin",out var gate)){
             gate.Dispose();status.Text="请从托盘退出 Qrow，再重试。";return;
         }
-        active=true;change.Enabled=start.Enabled=remove.Enabled=launch.Enabled=cancel.Enabled=false;
+        active=true;change.Enabled=start.Enabled=remove.Enabled=desktop.Enabled=launch.Enabled=cancel.Enabled=false;
         try{
-            if(deleting){status.Text="正在卸载…";Uninstall(folder,link);LocalData.SaveInstallDir(LocalData.Folder,null);MessageBox.Show("卸载完成。");}
+            string menu=UserLink(Environment.SpecialFolder.Programs),desk=UserLink(Environment.SpecialFolder.DesktopDirectory);
+            if(deleting){
+                status.Text="正在卸载…";
+                string warning=Uninstall(folder,menu,desk);
+                LocalData.SaveInstallDir(LocalData.Folder,null);
+                MessageBox.Show(this,"卸载完成。"+warning,"Qrow");
+            }
             else{
                 status.Text="正在安装…";
                 if(!installed)Destination(folder);
-                Install(folder,link);
+                string warning=Install(folder,menu,desk,desktop.Checked);
                 LocalData.SaveInstallDir(LocalData.Folder,folder);
-                if(launch.Checked)Process.Start(Path.Combine(folder,"Qrow.exe"));else MessageBox.Show("安装完成。");
+                if(!launch.Checked||warning!="")MessageBox.Show(this,(installed?"更新完成。":"安装完成。")+warning,"Qrow");
+                if(launch.Checked)Process.Start(Path.Combine(folder,"Qrow.exe"));
             }
             active=false;Close();
         }catch(Exception e){
             status.Text=e is InvalidOperationException?"Qrow 文件夹非空，请更换位置":e is UnauthorizedAccessException?"该目录不可写，请更换位置":"操作失败（"+e.GetType().Name+"）";
-            active=false;change.Enabled=start.Enabled=remove.Enabled=launch.Enabled=cancel.Enabled=true;
+            active=false;change.Enabled=start.Enabled=remove.Enabled=desktop.Enabled=launch.Enabled=cancel.Enabled=true;
         }
     }
+    [DllImport("advapi32.dll",SetLastError=true)]
+    static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+    [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr handle);
+    static bool SameUser(Process old){
+        if(!OpenProcessToken(old.Handle,8,out var token))return false; // TOKEN_QUERY
+        try{
+            using(var identity=new WindowsIdentity(token))
+            using(var current=WindowsIdentity.GetCurrent())return current.User.Equals(identity.User);
+        }finally{CloseHandle(token);}
+    }
+    static string ReadyEvent(int pid,long time)=>@"Local\Qrow_UpdateReady_"+pid.ToString(CultureInfo.InvariantCulture)+"_"+time.ToString(CultureInfo.InvariantCulture);
+    static void StartInstalled(string target){
+        using(var process=Process.Start(new ProcessStartInfo(Path.Combine(target,"Qrow.exe")){
+            WorkingDirectory=target,UseShellExecute=false,CreateNoWindow=true
+        })){
+            if(process==null)throw new IOException();
+#if SETUP_UPDATE_TEST
+            if(!process.WaitForExit(5000)||process.ExitCode!=0)throw new IOException();
+#endif
+        }
+    }
+    static void ReplaceFile(string source,string destination,string backup){
+        // WebView child processes can briefly retain a DLL after the host exits.
+        for(int retry=0;;retry++){
+            try{File.Replace(source,destination,backup);return;}
+            catch(IOException e)when(retry<15&&((e.HResult&65535)==32||(e.HResult&65535)==33)){Thread.Sleep(150);}
+        }
+    }
+    // No directory is accepted from the command line. The running process,
+    // protected per-user record and existing executable must all agree.
+    static int UpdateFrom(string[] args){
+        if(args.Length!=3||!int.TryParse(args[1],NumberStyles.None,CultureInfo.InvariantCulture,out int pid)||pid<=0||
+           !long.TryParse(args[2],NumberStyles.None,CultureInfo.InvariantCulture,out long time)||time<=0)return 31;
+        string target=null,stage=null;
+        bool stopped=false,restored=true;
+        var changes=new Stack<Tuple<string,string>>();
+        var cleanup=new List<string>();
+        try{
+#if SETUP_UPDATE_TEST
+            string testRoot=AppDomain.CurrentDomain.BaseDirectory;
+            target=LocalData.LoadInstallDir(Path.Combine(testRoot,"Private"));
+            if(target!=Path.Combine(testRoot,"模拟安装","Qrow"))return 32;
+#else
+            target=LocalData.LoadInstallDir(LocalData.Folder)??Path.Combine(Detection.Local,"Programs","Qrow");
+#endif
+            ValidateFolder(target);
+            string exe=Path.Combine(target,"Qrow.exe");
+            LocalData.Validate(exe);
+            if(!File.Exists(exe))return 32;
+            using(var old=Process.GetProcessById(pid)){
+                if(old.StartTime.ToUniversalTime().ToFileTimeUtc()!=time||!SameUser(old)||
+                   !String.Equals(old.MainModule.FileName,exe,StringComparison.OrdinalIgnoreCase))return 33;
+                using(var ready=EventWaitHandle.OpenExisting(ReadyEvent(pid,time))){
+                    stage=Path.Combine(target,".qrow-update-"+Guid.NewGuid().ToString("N"));
+                    Extract(stage,UpdatePayload());
+                    cleanup.AddRange(Directory.GetFiles(stage));
+                    if(!File.Exists(Path.Combine(stage,"Qrow.exe")))return 34;
+                    foreach(string file in cleanup)LocalData.Validate(Path.Combine(target,Path.GetFileName(file)));
+                    if(old.HasExited||!ready.Set()||!old.WaitForExit(30000))return 35;
+                    stopped=true;
+                }
+            }
+            // Change only shipped files. Existing shortcuts, preferences and
+            // account data are deliberately outside this transaction.
+            foreach(string file in cleanup.OrderBy(f=>Path.GetFileName(f)=="Qrow.exe").ToArray()){
+                string dest=Path.Combine(target,Path.GetFileName(file));
+                LocalData.Validate(dest);
+                string backup=null;
+                if(File.Exists(dest)){
+                    backup=Path.Combine(stage,Guid.NewGuid().ToString("N")+".old");
+                    ReplaceFile(file,dest,backup);cleanup.Add(backup);
+                }else File.Move(file,dest);
+                changes.Push(Tuple.Create(dest,backup));
+            }
+#if SETUP_UPDATE_TEST
+            if(File.Exists(Path.Combine(testRoot,"fail")))throw new IOException();
+#endif
+            StartInstalled(target);
+            return 0;
+        }catch{
+            if(!stopped)return 36;
+            foreach(var change in changes){
+                try{
+                    if(change.Item2==null)File.Delete(change.Item1);
+                    else ReplaceFile(change.Item2,change.Item1,null);
+                }catch{restored=false;}
+            }
+            bool resumed=false;
+            if(restored)try{StartInstalled(target);resumed=true;}catch{}
+#if !SETUP_UPDATE_TEST
+            string hint=resumed?"已重新启动原版本。":restored?"已恢复原版本，请手动启动 Qrow。":"请重新运行官方安装程序修复。备份位置为 "+stage;
+            MessageBox.Show("Qrow 更新失败。"+hint,"Qrow",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+#endif
+            return resumed?37:38;
+        }finally{
+            if(restored&&stage!=null){
+                foreach(string file in cleanup)try{File.Delete(file);}catch{}
+                try{Directory.Delete(stage);}catch{}
+            }
+        }
+    }
+    static Stream UpdatePayload(){
+#if SETUP_UPDATE_TEST
+        return TestPayload();
+#else
+        return Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip");
+#endif
+    }
+#if SETUP_UPDATE_TEST
+    // Standalone build under build/checks. The same test binary plays the
+    // installer, mock old and restarted app. No real profile paths or UI.
+    static Stream TestPayload(){
+        var data=new MemoryStream();
+        using(var zip=new ZipArchive(data,ZipArchiveMode.Create,true)){
+            zip.CreateEntryFromFile(Application.ExecutablePath,"Qrow.exe");
+            using(var w=new StreamWriter(zip.CreateEntry("version.txt").Open()))w.Write("new");
+            using(var w=new StreamWriter(zip.CreateEntry("added.txt").Open()))w.Write("new file");
+        }
+        data.Position=0;return data;
+    }
+    static Process TestProcess(string file,string args){
+        return Process.Start(new ProcessStartInfo(file,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true});
+    }
+    static int TestUpdate(string[] args){
+        string root=AppDomain.CurrentDomain.BaseDirectory;
+        if(root.IndexOf(@"\build\checks\",StringComparison.OrdinalIgnoreCase)<0)return 50;
+        if(Path.GetFileName(Application.ExecutablePath)=="Qrow.exe"){
+            if(args.Contains("--mock-old")){Console.ReadLine();return 0;}
+            File.WriteAllText(Path.Combine(root,"restarted.txt"),File.ReadAllText(Path.Combine(root,"version.txt")));
+            return 0;
+        }
+        if(args.Length>0&&args[0]=="--update-from")return UpdateFrom(args);
+        if(args.Length!=1||args[0]!="--test-update")return 51;
+        root=Path.Combine(root,"模拟更新-"+Guid.NewGuid().ToString("N"));
+        string store=Path.Combine(root,"Private"),target=Path.Combine(root,"模拟安装","Qrow");
+        string setup=Path.Combine(root,"Setup.exe"),exe=Path.Combine(target,"Qrow.exe");
+        string version=Path.Combine(target,"version.txt"),added=Path.Combine(target,"added.txt");
+        string started=Path.Combine(target,"restarted.txt"),failure=Path.Combine(root,"fail");
+        string desk=Path.Combine(root,"桌面.lnk");
+        Directory.CreateDirectory(target);
+        File.Copy(Application.ExecutablePath,setup);
+        File.Copy(Application.ExecutablePath,exe);
+        File.WriteAllText(version,"old");
+        LocalData.SaveInstallDir(store,target);
+        if(!Shortcut(target,desk,true))return 52;
+        var link=File.ReadAllBytes(desk);
+        foreach(bool fail in new[]{true,false}){
+            if(fail)File.WriteAllText(failure,"rollback");
+            else{File.Delete(failure);File.Delete(desk);}
+            using(var old=TestProcess(exe,"--mock-old")){
+                long time=old.StartTime.ToUniversalTime().ToFileTimeUtc();
+                string command="--update-from "+old.Id+" ";
+                try{
+                    using(var bad=TestProcess(setup,command+(time+1)))
+                        if(!bad.WaitForExit(5000)||bad.ExitCode!=33||old.HasExited)return 53;
+                    using(var me=Process.GetCurrentProcess())
+                    using(var wrong=TestProcess(setup,"--update-from "+me.Id+" "+me.StartTime.ToUniversalTime().ToFileTimeUtc()))
+                        if(!wrong.WaitForExit(5000)||wrong.ExitCode!=33)return 54;
+                    using(var ready=new EventWaitHandle(false,EventResetMode.AutoReset,ReadyEvent(old.Id,time)))
+                    using(var child=TestProcess(setup,command+time)){
+                        if(!ready.WaitOne(10000)||old.HasExited||child.HasExited||File.ReadAllText(version)!="old")return 55;
+                        old.StandardInput.Close();
+                        if(!old.WaitForExit(5000)||!child.WaitForExit(15000)||child.ExitCode!=(fail?37:0))return 56;
+                    }
+                }finally{if(!old.HasExited)old.StandardInput.Close();}
+            }
+            if(!SpinWait.SpinUntil(()=>File.Exists(started),5000))return 57;
+            string expected=fail?"old":"new";
+            if(File.ReadAllText(started)!=expected||File.ReadAllText(version)!=expected||File.Exists(added)==fail)return 58;
+            if(fail?!link.SequenceEqual(File.ReadAllBytes(desk)):File.Exists(desk))return 59;
+            if(LocalData.LoadInstallDir(store)!=target||Directory.GetDirectories(target).Length!=0)return 60;
+            File.Delete(started);
+        }
+        LocalData.SaveInstallDir(store,null);
+        File.Delete(added);File.Delete(version);File.Delete(setup);
+        for(int i=0;;i++)try{File.Delete(exe);break;}catch(IOException)when(i<20){Thread.Sleep(100);}
+        Directory.Delete(store);Directory.Delete(target);Directory.Delete(Path.GetDirectoryName(target));Directory.Delete(root);
+        Console.WriteLine("Update PASS: identity, PID time, path, ready handshake, normal exit, rollback, relaunch, desktop preference");
+        return 0;
+    }
+#endif
     [DllImport("user32.dll",EntryPoint="SetProcessDpiAwarenessContext")] static extern bool HostDpi(IntPtr context);
     [STAThread] static int Main(string[] args){
         HostDpi(new IntPtr(-4));LocalData.Sanitize();
+#if SETUP_UPDATE_TEST
+        try{return TestUpdate(args);}
+        catch(Exception e){Console.Error.WriteLine(e.GetType().Name+" 0x"+e.HResult.ToString("X8")+" "+e.Message);return 61;}
+#else
+        if(args.Length>0&&args[0]=="--update-from")return UpdateFrom(args);
         if(args.Contains("--self-test")){
             string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"install-check-"+Guid.NewGuid().ToString("N"));
-            string parent=Path.Combine(root,"应用 目录"),temp=Destination(parent),lnk=Path.Combine(root,"Qrow.lnk"),store=Path.Combine(root,"Private");
+            string parent=Path.Combine(root,"应用 目录"),temp=Destination(parent),store=Path.Combine(root,"Private");
+            string menu=Path.Combine(root,"开始 菜单","Qrow.lnk"),desk=Path.Combine(root,"桌面","Qrow.lnk");
             try{
                 PickParent(IntPtr.Zero,true);
                 if(temp!=Path.Combine(parent,"Qrow")||Destination(temp)!=temp)return 9;
-                Install(temp,lnk);
+                Directory.CreateDirectory(Path.GetDirectoryName(menu));
+                Directory.CreateDirectory(Path.GetDirectoryName(desk));
+                if(Install(temp,menu,desk,true)!="")return 13;
                 LocalData.SaveInstallDir(store,temp);
                 if(LocalData.LoadInstallDir(store)!=temp)return 10;
                 try{Destination(temp);return 11;}catch(InvalidOperationException){}
-                if(!File.Exists(lnk)||!File.Exists(Path.Combine(temp,"Qrow.exe")))return 2;
-                Install(temp,lnk);
+                if(!File.Exists(menu)||!File.Exists(desk)||!File.Exists(Path.Combine(temp,"Qrow.exe")))return 2;
+                if(Install(temp,menu,desk,false)!=""||File.Exists(desk)||!File.Exists(menu))return 14;
+                if(Install(temp,menu,desk,true)!=""||!File.Exists(desk))return 15;
+                if(Uninstall(temp,menu,desk)!=""||File.Exists(menu)||File.Exists(desk)||Directory.Exists(temp))return 16;
+                if(Install(temp,menu,desk,false)!=""||File.Exists(desk)||!File.Exists(menu))return 17;
+                string missing=Path.Combine(root,"不可写","Qrow.lnk");
+                if(Install(temp,menu,missing,true)==""||!File.Exists(Path.Combine(temp,"Qrow.exe")))return 18;
+                if(!Shortcut(temp,menu,false))return 19;
+                string other=Path.Combine(root,"其他应用");
+                Directory.CreateDirectory(other);
+                File.WriteAllText(Path.Combine(other,"Qrow.exe"),"fixture");
+                if(!Shortcut(other,menu,true)||!Shortcut(other,desk,true))return 20;
+                var savedMenu=File.ReadAllBytes(menu);var savedDesk=File.ReadAllBytes(desk);
+                if(Install(temp,menu,desk,true)==""||Install(temp,menu,desk,false)=="")return 21;
                 File.WriteAllText(Path.Combine(temp,"keep.txt"),"fixture");
-                Uninstall(temp,lnk);
-                if(File.Exists(lnk)||!File.Exists(Path.Combine(temp,"keep.txt"))||Directory.GetFiles(temp,"*",SearchOption.AllDirectories).Length!=1)return 3;
+                if(Uninstall(temp,menu,desk)!=""||!savedMenu.SequenceEqual(File.ReadAllBytes(menu))||!savedDesk.SequenceEqual(File.ReadAllBytes(desk)))return 22;
+                if(!File.Exists(Path.Combine(temp,"keep.txt"))||Directory.GetFiles(temp,"*",SearchOption.AllDirectories).Length!=1)return 3;
+                File.Delete(menu);File.Delete(desk);
+                Directory.Delete(Path.GetDirectoryName(menu));Directory.Delete(Path.GetDirectoryName(desk));
+                File.Delete(Path.Combine(other,"Qrow.exe"));Directory.Delete(other);
                 File.Delete(Path.Combine(temp,"keep.txt"));Directory.Delete(temp);Directory.Delete(parent);
                 if(LocalData.LoadInstallDir(store)!=null)return 12;
                 LocalData.SaveInstallDir(store,null);Directory.Delete(store);Directory.Delete(root);
@@ -310,15 +556,17 @@ internal sealed class Setup:Form {
         using(var form=new Setup()){
             form.ShowInTaskbar=false;form.StartPosition=FormStartPosition.Manual;
             form.Location=new Point(-10000,-10000);form.Show();form.Update();
-            if(form.FormBorderStyle!=FormBorderStyle.None||form.Controls.OfType<Choice>().Count()!=1)return 7;
+            if(form.FormBorderStyle!=FormBorderStyle.None||form.Controls.OfType<Choice>().Count()!=2||!form.desktop.Checked)return 7;
             // Exercise real child-window repaint order and reused back buffers.
             for(int i=0;i<24;i++){
-                form.launch.Checked=!form.launch.Checked;
-                form.start.Refresh();form.change.Refresh();form.launch.Refresh();form.cancel.Refresh();
+                form.launch.Checked=!form.launch.Checked;form.desktop.Checked=!form.desktop.Checked;
+                form.start.Refresh();form.change.Refresh();form.launch.Refresh();form.desktop.Refresh();form.cancel.Refresh();
                 form.Invalidate(true);form.Update();Application.DoEvents();
             }
-            if(!form.launch.Checked||form.start.Bounds.IntersectsWith(form.launch.Bounds))return 8;
-            Console.WriteLine("Setup repaint PASS: 24 toggle cycles");
+            if(!form.launch.Checked||!form.desktop.Checked||form.start.Bounds.IntersectsWith(form.launch.Bounds)
+               ||form.desktop.Bounds.IntersectsWith(form.launch.Bounds)||form.desktop.Bounds.IntersectsWith(form.location.Bounds)
+               ||form.start.Bottom>form.ClientSize.Height)return 8;
+            Console.WriteLine("Setup repaint PASS: 24 toggle cycles, desktop and launch");
             using(var image=new Bitmap(form.Width,form.Height)){
                 form.DrawToBitmap(image,new Rectangle(Point.Empty,form.Size));
                 using(var content=image.Clone(new Rectangle(form.PointToScreen(Point.Empty)-new Size(form.Location),form.ClientSize),image.PixelFormat))
@@ -329,6 +577,7 @@ internal sealed class Setup:Form {
         Application.Run(new Setup());
 #endif
         return 0;
+#endif
     }
 }
 }

@@ -26,7 +26,7 @@ export function timing(t,now){
  const days=Math.floor(mins/1440),h=Math.floor(mins%1440/60),m=mins%60
  return [days&&days+' 天',h&&h+' 小时',!days&&m&&m+' 分钟'].filter(Boolean).join(' ')+'后重置'
 }
-export const defaults={items:[],busy:true,time:0,used:false,dark:false,interval:5,strip:true,width:0,motion:true,hidden:[]}
+export const defaults={items:[],busy:true,time:0,used:false,dark:false,interval:5,strip:true,width:0,motion:true,transparency:65,glassEnabled:true,hidden:[]}
 export function payload(message){
  const data={...defaults,...message}
  data.items=data.items.map(p=>{

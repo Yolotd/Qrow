@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 namespace Quota {
 internal static partial class Readers {
     // Only credentials explicitly assigned to this app, never an editor's login database.
-    internal static string Config(string name) => LocalData.ReadPlanKey(LocalData.Folder,name);
     internal sealed class PlanRoute {
         internal readonly int Id;
         internal readonly string Label,Variable,Url,Console;
@@ -29,9 +28,10 @@ internal static partial class Readers {
         new PlanRoute(7,"DeepSeek API","AIQUOTA_DEEPSEEK_KEY","https://api.deepseek.com/user/balance","https://platform.deepseek.com/api_keys")
     };
     static Provider Plan(int id,string name,string desktop,bool cli=false){
-        bool present=Routes.Any(r=>r.Id==id&&File.Exists(Path.Combine(LocalData.Folder,r.Variable+".dat")));
-        string via=desktop!=null?name+" 桌面版":cli?"MiniMax CLI":"Coding Plan";
-        string reason=desktop==null?"尚未连接编程套餐":"桌面版已安装，尚未连接套餐查询";
+        bool present=Routes.Any(r=>r.Id==id&&Enumerable.Range(0,LocalData.PlanSlots).Any(slot=>
+            File.Exists(Path.Combine(LocalData.Folder,LocalData.PlanVariable(r.Variable,slot)+".dat"))));
+        string via=name;
+        string reason="未连接";
         return new Provider(id,name,via,present||desktop!=null||cli,present||cli?"":reason,Routes.First(r=>r.Id==id).Console);
     }
     internal static bool RegionConflict(string a,string b){
@@ -60,44 +60,80 @@ internal static partial class Readers {
         if(p.id!=route.Id||result.id!=p.id)throw new InvalidDataException();
         bool global=route==Routes.Last(r=>r.Id==p.id);
         foreach(var b in result.rows){
-            var label=route.Label+(b.group=="Coding Plan"||b.group=="Kimi"||b.group=="Token Plan"?"":" · "+b.group);
+            var label=route.Label+(result.plan==""?"":" · "+result.plan)+(b.group=="Coding Plan"||b.group=="Kimi"||b.group=="Token Plan"?"":" · "+b.group);
             Add(p,(global?"global-":"")+b.key,label,b.period,b.left,b.reset);
         }
-        p.regions.Add(new RegionStatus{label=route.Label,connected=result.rows.Count>0,note=result.note});
+        p.regions.Add(new RegionStatus{label=route.Label,plan=result.plan,connected=result.rows.Count>0,note=result.note});
+        var labels=p.regions.Where(r=>r.connected).Select(r=>r.plan).Distinct().ToArray();
+        p.plan=labels.Length==1?labels[0]:"";
     }
-    static async Task QueryDeepSeek(Provider p){
-        var route=Routes.Single(r=>r.Id==7);
-        string key;
-        try{key=Config(route.Variable);}
-        catch{p.note="无法解密余额查询授权，请重新连接";return;}
-        if(string.IsNullOrEmpty(key))return;
-        p.detected=true;
-        var result=await QueryRegion(route,key);
-        p.balances=result.balances;
-        p.note=result.note;
+    sealed class PlanAccount {
+        internal PlanRoute route;
+        internal int slot;
+        internal string key,problem="",identity;
     }
-    static async Task QueryPlan(Provider p,Detection d) {
-        var routes=Routes.Where(r=>r.Id==p.id).ToArray();
-        string[] keys;
-        try{keys=routes.Select(r=>Config(r.Variable)?.Trim()).ToArray();}
-        catch{p.note="无法解密本机授权，请在当前 Windows 账户重新连接";return;}
-        if(RegionConflict(keys[0],keys[1])){p.note="两个地区配置了同一密钥，已暂停查询";return;}
-        if(keys.All(string.IsNullOrEmpty)){
-            if(p.id==10&&d.Mmx!=null){
-                p.via="MiniMax 官方 CLI";
-                await Task.Run(()=>Read(p,d.Mmx,d.MmxArgs,MiniMax));
-            }
-            return;
+    // HMAC identifiers never leave this process. API credentials are case-sensitive.
+    static string PlanIdentity(PlanRoute route,string key){
+        using(var hmac=new System.Security.Cryptography.HMACSHA256(identitySecret))
+            return Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(route.Variable+"\n"+key)));
+    }
+    static Task QueryDeepSeek(Provider p)=>QueryAccounts(p,LocalData.Folder,QueryRegion);
+    static async Task QueryPlan(Provider p,Detection d){
+        bool hasPrimary=await QueryAccounts(p,LocalData.Folder,QueryRegion);
+        if(!hasPrimary&&p.id==10&&d.Mmx!=null){
+            p.via="MiniMax";p.note="";
+            await Task.Run(()=>Read(p,d.Mmx,d.MmxArgs,MiniMax));
         }
-        var results=await Task.WhenAll(routes.Select((route,i)=>QueryRegion(route,keys[i])));
-        for(int i=0;i<results.Length;i++)if(results[i]!=null)MergeRegion(p,results[i],routes[i]);
-        p.via=String.Join(" / ",p.regions.Select(r=>r.label));
-        p.note=String.Join(" · ",p.regions.Where(r=>!r.connected).Select(r=>r.label+" "+r.note));
+    }
+    internal static async Task<bool> QueryAccounts(Provider p,string folder,Func<PlanRoute,string,Task<Provider>> request){
+        var accounts=new System.Collections.Generic.List<PlanAccount>();
+        foreach(var route in Routes.Where(r=>r.Id==p.id)){
+            for(int slot=0;slot<LocalData.PlanSlots;slot++){
+                var a=new PlanAccount{route=route,slot=slot};
+                try{
+                    a.key=LocalData.ReadPlanKey(folder,LocalData.PlanVariable(route.Variable,slot));
+                    if(a.key==null)continue;
+                    if(a.key.Length<8||a.key.Length>4096||a.key.Any(c=>c<33||c>126))throw new InvalidDataException();
+                    a.identity=PlanIdentity(route,a.key);
+                }catch{a.problem="无法解密授权，请重新连接";}
+                accounts.Add(a);
+            }
+        }
+        if(accounts.Count==0)return false;
+        p.detected=true;
+        // Validate all slots before starting any request, including legacy stores.
+        foreach(var a in accounts)
+            if(accounts.Any(b=>b!=a&&RegionConflict(a.key,b.key)))a.problem="重复授权，已暂停查询";
+        var results=await Task.WhenAll(accounts.Select(async a=>{
+            if(a.problem!="")return new Provider(p.id,p.name,a.route.Label,true,a.problem);
+            try{return await request(a.route,a.key);}
+            catch{return new Provider(p.id,p.name,a.route.Label,true,QueryFailure);}
+        }));
+        bool multiple=accounts.Any(a=>a.slot!=0);
+        for(int i=0;i<accounts.Count;i++){
+            var a=accounts[i];var result=results[i];
+            var dest=a.slot==0?p:new Provider(p.id,p.name,a.route.Label,true);
+            dest.account=a.slot==0?(multiple?"主账号":""):a.route.Label+" · "+LocalData.PlanLabel(a.slot);
+            dest.accountKey+=(a.identity??"invalid-"+a.route.Variable);
+            if(p.id==7){
+                dest.balances=result.balances;dest.note=result.note;dest.plan=result.plan;
+            }else{
+                MergeRegion(dest,result,a.route);
+                dest.via=String.Join(" / ",dest.regions.Select(r=>r.label));
+                dest.note=String.Join(" · ",dest.regions.Where(r=>!r.connected).Select(r=>r.label+" "+r.note));
+            }
+            if(a.slot!=0){
+                dest.OrderWindows();dest.updatedAt=Now;
+                p.extraAccounts.Add(dest);
+            }
+        }
+        return accounts.Any(a=>a.slot==0);
     }
     static async Task<Provider> QueryRegion(PlanRoute route,string key) {
         if(String.IsNullOrEmpty(key))return null;
         var p=new Provider(route.Id,"","",true);
-        if(Paused(route.Url)){p.note=RateLimited;return p;}
+        string source=route.Url+"#"+PlanIdentity(route,key);
+        if(Paused(source)){p.note=RateLimited;return p;}
         try{
             if(key.Contains("\n")||key.Contains("\r")){p.note="套餐授权无效";return p;}
             var req=(HttpWebRequest)WebRequest.Create(route.Url);
@@ -116,7 +152,7 @@ internal static partial class Readers {
             }
         }catch(WebException e){
             using(var reply=e.Response as HttpWebResponse){
-                if(reply!=null&&(int)reply.StatusCode==429)Pause(route.Url,reply.Headers["Retry-After"]);
+                if(reply!=null&&(int)reply.StatusCode==429)Pause(source,reply.Headers["Retry-After"]);
                 p.note=reply==null?"连接失败或超时":reply.StatusCode==HttpStatusCode.Unauthorized?"请检查对应地区的套餐授权":Error(((int)reply.StatusCode).ToString());
             }
         }catch{p.note="无法识别套餐响应";}
@@ -139,6 +175,7 @@ internal static partial class Readers {
     }
     public static void Kimi(Provider p,string json) {
         object data=Parse(json);var main=Get(data,"usage");
+        p.plan=Subscription(data,"planName","plan_name","plan","membership");
         object pools=Get(data,"usages");
         foreach(string key in new[]{"limit_7d","limit_5h","limit_month_total"}){
             var pool=Get(pools,key);var ratio=Number(pool,"used_ratio");
@@ -163,6 +200,7 @@ internal static partial class Readers {
     }
     public static void Glm(Provider p,string json) {
         var data=Get(Parse(json),"data");
+        p.plan=Subscription(data,"level","planName","plan");
         foreach(var w in Items(data,"limits")){
             string type=Str(w,"type");
             if(type!="TOKENS_LIMIT"&&type!="CREDIT_LIMIT"&&type!="TIME_LIMIT")continue;
@@ -174,7 +212,9 @@ internal static partial class Readers {
         }
     }
     public static void MiniMax(Provider p,string json) {
-        foreach(var m in Items(Parse(json),"model_remains")){
+        var data=Parse(json);
+        p.plan=Subscription(data,"plan_name","planName","plan");
+        foreach(var m in Items(data,"model_remains")){
             string model=Str(m,"model_name");
             string id=WindowId(model);
             if(model.Length>22||model.Length==0)model="Token Plan";

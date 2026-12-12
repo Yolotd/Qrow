@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 960" preserveAspectRatio="none">
+<defs>
+  <linearGradient id="air" x2=".96" y2=".55">
+    <stop stop-color="#f5fbff"/><stop offset=".38" stop-color="#edf8ff"/>
+    <stop offset=".67" stop-color="#c0e1ff"/><stop offset="1" stop-color="#87b5fe"/>
+  </linearGradient>
+  <linearGradient id="satin" x1=".45" y1=".18" x2=".7" y2="1">
+    <stop stop-color="#fff" stop-opacity="0"/><stop offset=".23" stop-color="#fff" stop-opacity=".56"/>
+    <stop offset=".48" stop-color="#96ecff"/><stop offset=".64" stop-color="#57b7fd"/>
+    <stop offset=".86" stop-color="#2762e2"/><stop offset="1" stop-color="#3740c4"/>
+  </linearGradient>
+  <linearGradient id="ink" x1="0" y1=".2" x2=".18" y2="1">
+    <stop stop-color="#d3eeff"/><stop offset=".26" stop-color="#859dff"/>
+    <stop offset=".57" stop-color="#455feb"/><stop offset=".83" stop-color="#1759d6"/>
+    <stop offset="1" stop-color="#143fae"/>
+  </linearGradient>
+  <linearGradient id="azure" x1=".48" x2=".66" y2="1">
+    <stop stop-color="#ebffff"/><stop offset=".3" stop-color="#8eeaff"/>
+    <stop offset=".49" stop-color="#42abff"/><stop offset=".82" stop-color="#2368ea"/>
+    <stop offset="1" stop-color="#2538c2"/>
+  </linearGradient>
+  <linearGradient id="milk" x1="0" x2=".71" y2=".42">
+    <stop stop-color="#fff"/><stop offset=".58" stop-color="#effaff" stop-opacity=".91"/>
+    <stop offset="1" stop-color="#d7eaff" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="ice" x1=".3" x2=".38" y2="1">
+    <stop stop-color="#fff"/><stop offset=".45" stop-color="#beebff"/>
+    <stop offset=".8" stop-color="#71bdff"/><stop offset="1" stop-color="#478afa"/>
+  </linearGradient>
+</defs>
+<path fill="url(#air)" d="M0 0h1600v960H0Z"/>
+<path fill="url(#satin)" d="M0 0h111c449 0 643 458 962 384 240-56 226-203 527-285v861H0Z"/>
+<path fill="url(#ink)" opacity=".6" d="M1600 98c-221-48-352 179-463 403S721 989 0 879v81h1600Z"/>
+<path fill="url(#satin)" stroke="#ffffff80" d="M1600 198C1190 17 965 710 642 760 301 855 225 654 0 593v367h1600Z"/>
+<path fill="url(#azure)" d="M1600 219c-280-103-315 422-750 578C600 887 195 550 0 770v190h1600Z"/>
+<path fill="url(#ink)" d="M1600 341C1386 334 1369 637 1202 789S484 959 0 764v196h1600Z"/>
+<path fill="url(#azure)" d="M1600 342C1382 332 1428 765 1158 869C786 1012 454 681 0 776v184h1600Z"/>
+<path fill="url(#ice)" opacity=".87" d="M1600 606C1438 592 1310 948 936 912S305 672 0 815v145h1600Z"/>
+<path fill="url(#milk)" d="M0 0h1600v960H0Z"/>
+</svg>
