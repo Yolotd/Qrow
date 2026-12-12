@@ -9,6 +9,7 @@
 !/src/
 !/tests/
 !/docs/
+!/design/
 !/tools/
 !/.github/
 **/node_modules/
