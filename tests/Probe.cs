@@ -18,6 +18,12 @@ class Probe {
         }
     }
     static async Task GoogleChecks(){
+        const string key="fixture-tier-retry";
+        Check(Readers.NeedTier(key,1000));
+        Check(!Readers.NeedTier(key,1000)&&!Readers.NeedTier(key,2799));
+        Check(Readers.NeedTier(key,2800));
+        Check(!Readers.NeedTier(key,2801)&&!Readers.NeedTier(key,4600)&&!Readers.NeedTier(key,100000));
+        Check(Readers.NeedTier("fixture-second-tier",1001));
         var tierInput=new StringReader("{\"id\":1,\"result\":{\"protocolVersion\":1}}\n{\"id\":2,\"result\":{\"_meta\":{\"antigravity\":{\"tier\":{\"name\":\"Google AI Pro\"}}}}}");
         var tierRequest=new StringWriter();
         Check(await Readers.TierExchange(tierInput,tierRequest,"test")=="Google AI Pro");
@@ -25,6 +31,14 @@ class Probe {
         var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
         Check(Readers.AgyTier(serializer.DeserializeObject(@"{""_meta"":{""antigravity"":{""tier"":{""id"":""free-tier""}}}}"))=="Free");
         Check(Readers.AgyTier(serializer.DeserializeObject(@"{""description"":""Pro"",""tier"":""Free""}"))=="");
+        foreach(string invalid in new[]{
+            "{\"id\":1,\"result\":{\"protocolVersion\":2}}",
+            "{\"id\":1,\"error\":{\"message\":\"unavailable\"}}",
+            "{\"id\":2,\"result\":{\"_meta\":{\"antigravity\":{\"tier\":{\"name\":\"Google AI Pro\"}}}}}"}){
+            var rejected=new StringWriter();
+            Check(await Readers.TierExchange(new StringReader(invalid),rejected,"test")=="");
+            Check(!rejected.ToString().Contains("session/new"));
+        }
         var primary=new Provider(7,"DeepSeek","",true);
         var secondary=new Provider(7,"DeepSeek","",true){account="账号 2",balances={new Balance{currency="CNY",amount="0.07"}}};
         primary.extraAccounts.Add(secondary);
@@ -63,6 +77,131 @@ class Probe {
         Console.WriteLine("Google split frame, early result, rejected responses, shared query, schedule and reset PASS");
     }
     static void Check(bool truth){ if(!truth)throw new Exception("Test failed"); }
+    // Exercise the same parsers as the signed clients without starting a process.
+    // All three reset representations below denote the same instant.
+    static void ClientWindowChecks(){
+        const long reset=1893456000L;
+        const string utc="2030-01-01T00:00:00Z",offset="2030-01-01T08:00:00+08:00";
+        const string email="tester@example.invalid";
+        Provider Read(int id,Action<Provider,string> parse,object data){
+            var p=new Provider(id,"fixture","",true);
+            parse(p,Readers.Json(data));
+            var wire=Readers.Json(p);
+            Check(!wire.Contains(email)&&!wire.Contains("fixture-login")&&!wire.Contains("accountKey"));
+            return p;
+        }
+        void Primary(Provider p,string plan,string period,double remaining,long? at){
+            var w=p.Primary();
+            if(p.plan!=plan||w==null||w.period!=period||w.left!=remaining||w.reset!=at)
+                throw new Exception("Client window mismatch for provider "+p.id);
+        }
+        var codex=Read(0,Readers.OpenAI,new{
+            identity=new{account=new{type="chatgpt",email,plan_type="prolite"}},
+            limits=new{result=new{rate_limits_by_limit_id=new{codex=new{
+                primary=new{window_duration_mins=10080,used_percent=4,resets_at=reset+60},
+                secondary=new{window_duration_mins=300,used_percent=100,resets_at=reset}}}}}});
+        Check(codex.account=="te•••r@example.invalid"&&codex.rows.Count==2);
+        Primary(codex,"Pro 100","5 小时",0,reset);
+        Check(codex.rows.Single(r=>r.period=="每周").reset==reset+60);
+        // Each account contributes its own next due time, even if not selected.
+        codex.alternate=new Provider(0,"Codex","",true){rows={new Bucket{reset=reset-30}}};
+        codex.extraAccounts.Add(new Provider(0,"Codex","",true){rows={new Bucket{reset=reset-45}}});
+        Check(RefreshPolicy.Next(reset-90,5,new[]{codex})==reset-45);
+        Check(RefreshPolicy.Next(reset-45,5,new[]{codex})==reset-30);
+        Check(RefreshPolicy.Next(reset-30,5,new[]{codex})==reset);
+        var saved=codex.extraAccounts.Single();
+        saved.accountKey="fixture-key";
+        saved.account="te•••r@example.invalid";
+        saved.rows[0].left=42;
+        saved.updatedAt=reset-90;
+        var retry=new Provider(0,"Codex","",true);
+        retry.extraAccounts.Add(new Provider(0,"Codex","",true,Readers.QueryFailure){accountKey="fixture-key",account=saved.account});
+        retry.extraAccounts.Add(new Provider(0,"Codex","",true,Readers.QueryFailure){accountKey="other-key",account=saved.account});
+        var merged=RefreshPolicy.Merge(codex,retry);
+        Check(merged.extraAccounts[0].stale&&merged.extraAccounts[0].Primary().left==42&&merged.extraAccounts[0].updatedAt==saved.updatedAt);
+        Check(!merged.extraAccounts[1].HasValue()&&!Readers.Json(merged).Contains("fixture-key"));
+        Primary(Read(0,Readers.OpenAI,new{result=new{rateLimits=new{planType="unknown",primary=new{usedPercent=0,resetsAt=-1}}}}),"","当前周期",100,null);
+
+        Provider Google(object[] buckets)=>Read(1,Readers.Google,new{
+            status="SUCCESS",num_turns=0,command=new{name="usage",data=new{
+                paidTier=new{name="Google AI Ultra"},groups=new[]{new{buckets}}}}});
+        var ag=Google(new object[]{
+            new{id="3p-5h",window="5h",remainingFraction=0.8,resetTime="invalid"},
+            new{id="gemini-weekly",window="weekly",remaining_fraction=0.9,reset_time=utc},
+            new{id="gemini-5h",window="5h",remaining_fraction=0.125,reset_time=offset}});
+        Primary(ag,"Google AI Ultra","5 小时",12.5,reset);
+        Check(ag.rows.Count==3&&ag.Primary().group=="Gemini"&&ag.rows.Single(r=>r.key=="3p-5h").reset==null);
+        Check(ag.rows.Single(r=>r.period=="每周").reset==reset);
+        Primary(Google(new object[]{new{id="gemini-weekly",window="weekly",remainingFraction=0,resetTime=utc}}),"Google AI Ultra","每周",0,reset);
+        foreach(var pair in new[]{("g1-pro-tier","Google AI Pro"),("g1-ultra-tier","Google AI Ultra"),("unrecognized","")}){
+            var result=Read(1,Readers.Google,new{status="SUCCESS",num_turns=0,command=new{name="usage",data=new{
+                paidTier=new{id=pair.Item1},groups=new[]{new{buckets=new[]{new{id="gemini-5h",window="5h",remaining_fraction=1}}}}}}});
+            Primary(result,pair.Item2,"5 小时",100,null);
+        }
+
+        var claude=Read(2,Readers.ClaudeUsage,new{account=new{email,subscriptionType="max"},rate_limits=new{
+            five_hour=new{utilization=15.5,resets_at=offset},seven_day=new{used_percentage=100,resets_at=reset+60},
+            seven_day_sonnet=new{utilization=0,resets_at="invalid"},seven_day_opus=new{resets_at=utc}}});
+        Primary(claude,"Max","5 小时",84.5,reset);
+        Check(claude.account==codex.account&&claude.rows.Count==3);
+        Check(claude.rows.Single(r=>r.key=="claude-seven_day").reset==reset+60);
+        Check(claude.rows.Single(r=>r.group=="Sonnet").reset==null);
+        var crossed=Read(2,Readers.ClaudeUsage,new{email,account=new{email="another@example.invalid"},rate_limits=new{five_hour=new{utilization=0}}});
+        Check(!crossed.HasValue()&&crossed.account==""&&crossed.note.Contains("变化"));
+        var camel=Read(2,Readers.ClaudeUsage,new{subscriptionType="pro",rateLimitsAvailable=true,rateLimits=new{
+            fiveHour=new{usedPercentage=88,resetsAt=reset},sevenDay=new{utilization=2,resetsAt=offset},
+            sevenDayOpus=new{usedPercentage=15},sevenDaySonnet=new{usedPercentage=25}}});
+        Primary(camel,"Pro","5 小时",12,reset);
+        Check(camel.rows.Count==4&&camel.rows.Single(r=>r.group=="Claude"&&r.period=="每周").reset==reset);
+        Check(camel.rows.Single(r=>r.group=="Opus").left==85&&camel.rows.Single(r=>r.group=="Sonnet").left==75);
+
+        var copilot=Read(3,Readers.Github,new{login="fixture-login",copilot_plan="business",quota_reset_date_utc=utc,quota_snapshots=new{
+            premium_interactions=new{entitlement=200,quota_remaining=0,has_quota=false,quota_reset_at=reset+60},
+            chat=new{entitlement=80,remaining=20},completions=new{unlimited=true}}});
+        Primary(copilot,"Business","每月",0,reset+60);
+        Check(copilot.account=="@f•••n"&&copilot.rows.Count==2&&copilot.rows.Single(r=>r.group=="对话").reset==reset);
+        Readers.GithubAccounts(copilot,Readers.Json(new[]{
+            new{login="fixture-login",active=true,state="success"},new{login="failed",active=false,state="error"},
+            new{login="second",active=false,state="success"},new{login="SECOND",active=false,state="success"}}));
+        Check(copilot.otherAccounts.SequenceEqual(new[]{"@s•••d"}));
+        Readers.GithubAccounts(copilot,Readers.Json(new[]{new{login="changed",active=true,state="success"}}));
+        Check(!copilot.HasValue()&&copilot.account==""&&copilot.plan==""&&copilot.otherAccounts.Count==0);
+
+        var grok=Read(6,Readers.GrokUsage,new{billing_config=new{plan_name="SuperGrok Heavy",credit_usage_percent=100,
+            current_period=new{period_type="USAGE_PERIOD_TYPE_WEEKLY",end=offset}}});
+        Primary(grok,"SuperGrok Heavy","每周",0,reset);
+        Check(grok.account=="");
+        Primary(Read(6,Readers.GrokUsage,new{billingConfig=new{subscriptionType="SuperGrok",monthlyLimit=new{val=80},
+            used=new{val=20},billingPeriodEnd=utc}}),"SuperGrok","每月",75,reset);
+        Primary(Read(6,Readers.GrokUsage,new{creditUsagePercent=0}),"","当前周期",100,null);
+        foreach(long epoch in new[]{reset,reset*1000}){
+            var root=Read(6,Readers.GrokUsage,new{email,planName="SuperGrok",billingConfig=new{
+                creditUsagePercent=50,currentPeriod=new{periodType="USAGE_PERIOD_TYPE_MONTHLY",end=epoch}}});
+            Primary(root,"SuperGrok","每月",50,reset);
+            Check(root.account==codex.account);
+            var nested=Read(6,Readers.GrokUsage,new{billing_config=new{account=new{email},credit_usage_percent=10,
+                current_period=new{period_type="USAGE_PERIOD_TYPE_WEEKLY"},billing_period_end=epoch}});
+            Primary(nested,"","每周",90,reset);
+            Check(nested.account==codex.account);
+        }
+        var conflict=Read(6,Readers.GrokUsage,new{account=new{email},billingConfig=new{email="other@example.invalid",creditUsagePercent=5}});
+        Check(!conflict.HasValue()&&conflict.account==""&&conflict.plan=="");
+        var unrelated=Read(6,Readers.GrokUsage,new{session=new{email,planName="SuperGrok"},billingConfig=new{creditUsagePercent=5}});
+        Check(unrelated.account==""&&unrelated.plan==""&&unrelated.Primary().left==95);
+
+        // Missing usage, malformed values and invalid denominators cannot imply a full allowance.
+        foreach(var invalid in new object[]{null,false,"unknown",-1,101}){
+            Check(!Read(0,Readers.OpenAI,new{result=new{rateLimits=new{primary=new{usedPercent=invalid}}}}).HasValue());
+            Check(!Google(new object[]{new{id="gemini-5h",window="5h",remaining_fraction=invalid}}).HasValue());
+            Check(!Read(2,Readers.ClaudeUsage,new{rate_limits=new{five_hour=new{utilization=invalid}}}).HasValue());
+            Check(!Read(3,Readers.Github,new{quota_snapshots=new{chat=new{entitlement=10,percent_remaining=invalid}}}).HasValue());
+            Check(!Read(6,Readers.GrokUsage,new{creditUsagePercent=invalid}).HasValue());
+        }
+        Check(!Read(3,Readers.Github,new{quota_snapshots=new{chat=new{entitlement=10,remaining=10,has_quota=false}}}).HasValue());
+        Check(!Read(6,Readers.GrokUsage,new{monthlyLimit=new{val=0},used=new{val=0}}).HasValue());
+        Check(!Read(6,Readers.GrokUsage,new{monthlyLimit=new{val=80}}).HasValue());
+        Console.WriteLine("Five client parsers: masked accounts, plans, window priority, reset timestamps and invalid values PASS");
+    }
     static void CodexChecks(){
         var who=new {account=new{type="chatgpt",email="tester@example.invalid",planType="plus"}};
         var sessions=new {activeSessionId="active-session",sessions=new[]{
@@ -89,6 +228,16 @@ class Probe {
         Check(!Load(who,new{rateLimits=new{primary=new{windowDurationMins=300}}}).HasValue());
         Check(!Load(who,new{rateLimits=new{primary=new{usedPercent=(int?)null}}}).HasValue());
         Check(Load(who,new{rateLimits=new{primary=new{usedPercent=0}}}).Primary().left==100);
+        var inconsistent=new Provider(0,"Codex","",true);
+        Readers.OpenAI(inconsistent,Readers.Json(new{identity=who,limits=new{result=new{rateLimits=paid}},
+            sessions=new{activeSessionId="one",sessions=new[]{
+                new{sessionId="one",isActive=false,email=who.account.email},
+                new{sessionId="two",isActive=true,email=who.account.email}}}}));
+        Check(!inconsistent.HasValue()&&inconsistent.account==""&&inconsistent.plan=="");
+        var inactive=new Provider(0,"Codex","",true);
+        Readers.OpenAI(inactive,Readers.Json(new{identity=who,limits=new{result=new{rateLimits=paid}},
+            sessions=new{sessions=new[]{new{sessionId="other",isActive=false,email="fixture@invalid profile"}}}}));
+        Check(inactive.HasValue()&&!Readers.Json(inactive).Contains("invalid profile"));
         Console.WriteLine("Codex masked accounts, profile mismatch, primary bucket and explicit zero PASS");
     }
     static void AccountChecks(){
@@ -103,15 +252,6 @@ class Probe {
         Check(Readers.GoogleAccount("Signed in as tester@example.invalid (Google OAuth)")=="te•••r@example.invalid");
         Check(Readers.GoogleAccount("Warning\nSigned in as tester@example.invalid (Google OAuth)")=="");
         Check(Readers.GoogleAccount("Signed in as user (Google OAuth)")=="");
-        var gemini=new Provider(5,"Gemini","Gemini",true);
-        Readers.GeminiAccounts(gemini,Readers.Json(new{active="tester@example.invalid",
-            old=new[]{"tester@example.invalid","other@example.invalid","other@example.invalid","junk","not a label@example.invalid"}}));
-        Check(gemini.note=="未提供额度"&&gemini.account=="te•••r@example.invalid"&&!gemini.HasValue());
-        Check(gemini.otherAccounts.SequenceEqual(new[]{"ot•••r@example.invalid"}));
-        Check(!Readers.Json(gemini).Contains("tester@")&&!Readers.Json(gemini).Contains("other@"));
-        var old=new Provider(5,"Gemini","Gemini",false);
-        Readers.GeminiAccounts(old,@"{""active"":null,""old"":[""older@example.invalid""]}");
-        Check(old.account==""&&old.otherAccounts.Count==1&&old.note=="仅历史账号"&&!old.HasValue());
         var claude=new Provider(2,"Claude","Claude",true);
         Readers.ClaudeAuth(claude,@"{""loggedIn"":true,""authMethod"":""oauth_token""}",0);
         Readers.ClaudeUsage(claude,@"{""rate_limits_available"":false,""subscription_type"":null,""session"":{""total_cost_usd"":1.4}}");
@@ -159,14 +299,6 @@ class Probe {
         Readers.ClaudeAuth(claude,@"{""loggedIn"":true,""email"":""tester@example.invalid"",""subscriptionType"":""pro""}",0);
         Readers.ClaudeUsage(claude,@"{""email"":""tegger@example.invalid"",""rate_limits"":{""five_hour"":{""utilization"":0}}}");
         Check(claude.account==""&&claude.plan==""&&!claude.HasValue()&&claude.note.Contains("变化"));
-        var gemini=new Provider(5,"Gemini","",true);
-        Readers.GeminiAccounts(gemini,Readers.Json(new{active="tester@example.invalid",
-            old=new[]{"tester@example.invalid","tegger@example.invalid","TEGGER@example.invalid"}}));
-        Check(gemini.otherAccounts.Count==1&&gemini.otherAccounts[0]!=gemini.account);
-        first.plan="Google AI Pro";other.plan="Google AI Pro";
-        Check(Readers.GoogleMembership(gemini,first)=="Google AI Pro"&&Readers.GoogleMembership(gemini,other)=="");
-        first.stale=true;
-        Check(Readers.GoogleMembership(gemini,first)==""&&!gemini.HasValue());
         var github=new Provider(3,"Copilot","",true);
         Readers.Github(github,@"{""quota_snapshots"":{""chat"":{""unlimited"":true},""premium_interactions"":{""entitlement"":0}}}");
         Check(github.note=="对话不限量"&&!github.HasValue());
@@ -209,6 +341,7 @@ class Probe {
         GoogleChecks().GetAwaiter().GetResult();
         CodexChecks();
         AccountChecks();
+        ClientWindowChecks();
         var meter=new Provider(0,"test","",true);
         var sources=new[]{meter};
         Check(RefreshPolicy.Next(1000,5,sources)==1300);

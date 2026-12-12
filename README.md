@@ -18,16 +18,16 @@
 | 平台 | 可以看到什么 |
 | --- | --- |
 | Codex | 当前账号的额度、套餐和脱敏邮箱。客户端支持时也能列出其他会话，Qrow 不会替你切换账号。 |
-| Antigravity | 登录官方 `agy` 后，按模型组查看额度和重置时间。 |
+| Antigravity | 登录官方 `agy` 后，查看脱敏账号、套餐和各模型组的额度及重置时间。 |
 | Claude Code | 仅当官方客户端返回有效额度窗口时显示。 |
 | GitHub Copilot、Grok Build | 通过各自的命令行工具查询，取决于客户端版本和账号权限。 |
 | Kimi Code、智谱 BigModel / Z.ai、MiniMax | 国内和海外套餐分别授权。额度解析已用样例验证，付费订阅待实测。 |
 | DeepSeek | 授权后按币种显示余额。 |
-| Gemini CLI、Cursor | Gemini CLI 可识别本机账号，Cursor 仅检测安装。两者暂不显示额度。 |
+| Cursor | 仅检测安装，暂不显示额度。 |
 
 ## 其他账号在哪看？
 
-进入「我的 AI → 添加账号」。Codex 和 Claude 各支持最多 4 个额外账号，通过官方客户端登录。DeepSeek、Kimi Code、智谱和 MiniMax 可分别保存多份本机授权。其他平台的支持范围见[账号说明](docs/accounts.md)。
+进入「我的 AI → 添加账号」。Codex 和 Claude 各支持最多 4 个额外账号，通过官方客户端登录。DeepSeek、Kimi Code、智谱和 MiniMax 可分别保存多份本机授权。多个账号都有读数时，在详情页点人形图标，选择「固定展示」。首页和任务栏随之切换，官方客户端保持原登录。见[账号说明](docs/accounts.md)和[各平台读取条件与备用入口](docs/coverage.md)。
 
 ## 数字多久更新一次？
 

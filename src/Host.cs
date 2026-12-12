@@ -351,6 +351,7 @@ internal sealed partial class Popup:Form {
     IntPtr measuredHandle;
     float measuredScale;
     Provider[] items=new Provider[0];
+    AccountChoices choices=new AccountChoices();
     float ScaleFactor=>Math.Max(1,Host.GetDpiForWindow(Handle)/96f);
     internal Popup(){
         Text="Qrow · AI 额度";ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
@@ -358,6 +359,10 @@ internal sealed partial class Popup:Form {
         Bounds=new Rectangle(-9000,-9000,410,315);
         if(!Host.Check){
             LocalData.Prepare(LocalData.Folder);
+            try{
+                Readers.accountSalt=LocalData.IdentitySalt(LocalData.Folder);
+                choices=new AccountChoices(LocalData.Folder);
+            }catch{tray.Text="Qrow · 账号偏好不可用";}
             try{
                 var lines=LocalData.Load(LocalData.Folder);
                 var legacy=Path.Combine(LocalData.Root,"appearance.txt");
@@ -489,10 +494,58 @@ internal sealed partial class Popup:Form {
             if(!String.IsNullOrEmpty(message))return;
             while(!closing&&SignIn.Busy)await Task.Delay(1000);
             if(closing)return;
-            Send(new{kind="login",message="登录窗口已关闭"});
-            next=Readers.Now;
+            Send(new{kind="login",message=SignIn.Completed?"已登录":"登录未完成"});
+            if(SignIn.Completed)await RefreshAccount(id);
         }catch{if(!closing)Send(new{kind="login",message="无法启动登录"});}
         finally{startingLogin=false;}
+    }
+    readonly HashSet<int> accountReads=new HashSet<int>();
+    readonly HashSet<int> replaced=new HashSet<int>();
+    void PreserveReplacements(Provider[] result){
+        for(int i=0;i<result.Length;i++){
+            if(replaced.Contains(result[i].id))result[i]=items.First(q=>q.id==result[i].id);
+        }
+    }
+    async Task RefreshAccount(int id,bool reset=false){
+        while(!closing&&accountReads.Contains(id))await Task.Delay(200);
+        if(closing||!accountReads.Add(id))return;
+        int index=Array.FindIndex(items,p=>p.id==id);
+        if(index<0){accountReads.Remove(id);return;}
+        replaced.Add(id);
+        var old=items[index];
+        items[index]=reset?new Provider(id,old.name,old.via,true,"正在读取…",old.action){pending=true}:old.PendingCopy();
+        Sync();LayoutStrip();
+        try{
+            var updated=await Task.Run(()=>Readers.SingleAccountSource(id));
+            if(closing)return;
+            items[index]=reset?updated:RefreshPolicy.Merge(old,updated);
+            missing.Remove(id);
+            at=Readers.Now;
+            next=Math.Min(next,RefreshPolicy.Next(at,interval,items));
+        }catch{
+            items[index]=reset?new Provider(id,old.name,old.via,true,"查询失败",old.action):old.LastSuccessful("查询失败");
+        }finally{
+            accountReads.Remove(id);
+            if(!closing){Sync();LayoutStrip();}
+        }
+    }
+    async void AccountAction(string message){
+        if(Host.Check||!Visible||authorizing)return;
+        var parts=message.Split(':');
+        if(parts.Length!=3||!int.TryParse(parts[1],out var id))return;
+        var root=items.FirstOrDefault(p=>p.id==id);
+        if(root==null||!root.independent&&id<7)return;
+        try{
+            if(parts[0]=="display"){
+                if(!choices.Select(root,parts[2]))throw new InvalidOperationException();
+                Sync();LayoutStrip();
+            }else{
+                var target=root.Accounts().FirstOrDefault(p=>p.entry==parts[2]);
+                if(busy||items.Any(p=>p.pending)||target==null||!SignIn.Detach(target))throw new InvalidOperationException();
+                if(root.pinned&&target==root.Display()&&!root.unavailable)choices.Select(root,"auto");
+                await RefreshAccount(id,true);
+            }
+        }catch{Send(new{kind="accountError",message="账号状态已变化，请重试"});}
     }
     void MessageFromPage(string msg){
         if(closing||msg==null||msg.Length>160)return;
@@ -508,8 +561,13 @@ internal sealed partial class Popup:Form {
             case "cancelUpdate":download?.Cancel();break;
             case "quit":Close();break;
             default:
-                if(msg.StartsWith("addAccount:",StringComparison.Ordinal)&&int.TryParse(msg.Substring(11),out int loginId))StartLogin(loginId);
+                if(msg.StartsWith("display:",StringComparison.Ordinal)||msg.StartsWith("detach:",StringComparison.Ordinal))AccountAction(msg);
+                else if(msg.StartsWith("addAccount:",StringComparison.Ordinal)&&int.TryParse(msg.Substring(11),out int loginId))StartLogin(loginId);
                 else if(msg.StartsWith("installUpdate:",StringComparison.Ordinal))InstallUpdate(msg.Substring(14));
+                else if(msg.StartsWith("usagePage:",StringComparison.Ordinal)&&int.TryParse(msg.Substring(10),out int page)){
+                    var url=SignIn.UsagePage(page);
+                    if(!Host.Check&&Visible&&url!="")try{Process.Start(url);}catch{}
+                }
                 else if(msg.StartsWith("guide:")&&int.TryParse(msg.Substring(6),out int service)&&service>=0&&service<=6){
                     var url=SignIn.Guide(service);
                     if(!Host.Check&&url?.StartsWith("https://",StringComparison.Ordinal)==true)try{Process.Start(url);}catch{}
@@ -520,26 +578,23 @@ internal sealed partial class Popup:Form {
                 }else if(msg.StartsWith("height:")&&int.TryParse(msg.Substring(7),out int h)){
                     desired=Math.Max(145,Math.Min(h,670));
                     if(ready){if(Host.Check)ResizeCheck();else Place();}
-                }else if(msg.StartsWith("link:")&&int.TryParse(msg.Substring(5),out int i)&&i>=0&&i<items.Length){
-                    if(!Host.Check&&items[i].action.StartsWith("https://"))try{Process.Start(items[i].action);}catch{}
+                }else if(msg.StartsWith("link:")&&int.TryParse(msg.Substring(5),out int i)&&i>=0){
+                    var link=items.FirstOrDefault(q=>q.id==i)?.action;
+                    if(!Host.Check&&link?.StartsWith("https://")==true)try{Process.Start(link);}catch{}
                 }else if(msg.StartsWith("transparency:",StringComparison.Ordinal))Option(msg,true);
                 else {Option(msg,true);LayoutStrip();}
                 break;
         }
     }
-    void Authorize(int id){
-        if(authorizing||closing||!Visible||id>=items.Length)return;
+    async void Authorize(int id){
+        if(authorizing||closing||!Visible||accountReads.Count!=0||!items.Any(q=>q.id==id))return;
         authorizing=true;
         try{
             using(var dialog=new PlanDialog(id,dark)){
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return;
             }
-            // Ignore any pending result from credentials that were just replaced.
-            generation++;busy=false;refreshAfter=0;
-            items[id]=new Provider(id,items[id].name,items[id].name,true,"正在检查本机授权…"){pending=true};
-            Sync();LayoutStrip();
         }finally{authorizing=false;}
-        RefreshData();
+        await RefreshAccount(id,true);
     }
     int generation;
     readonly GoogleFlight googleFlight=new GoogleFlight();
@@ -551,11 +606,11 @@ internal sealed partial class Popup:Form {
     }
     void Send(object data){if(ready&&!closing)web.CoreWebView2.PostWebMessageAsJson(Readers.Json(data));}
     void Sync(){
-        if(items.Length>5)items[5].membership=Readers.GoogleMembership(items[5],items[1]);
+        foreach(var root in items)choices.Apply(root);
         Send(new{items,busy,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed=missing.Any(id=>!hidden.Contains(id))});
     }
     void CheckRefresh(){
-        if(busy||closing||authorizing)return;
+        if(busy||closing||authorizing||accountReads.Count!=0)return;
         var now=Readers.Now;
         if(now<started)refreshAfter=0;
         if(now>=refreshAfter&&RefreshPolicy.Due(now,started,next))RefreshData();
@@ -573,9 +628,10 @@ internal sealed partial class Popup:Form {
         Sync();LayoutStrip();
     }
     async void RefreshData(){
-        if(busy||closing||authorizing)return;
+        if(busy||closing||authorizing||accountReads.Count!=0)return;
         if(Readers.Now<refreshAfter){Send(new{kind="cooldown",seconds=refreshAfter-Readers.Now});return;}
         var round=++generation;
+        replaced.Clear();
         busy=true;started=Readers.Now;refreshAfter=started+12;
         var previous=items=items.Select(p=>p.PendingCopy()).ToArray();
         Sync();LayoutStrip();
@@ -585,7 +641,8 @@ internal sealed partial class Popup:Form {
                 if(items.Length==0)Host.Log("firstDetectionMs="+uptime.ElapsedMilliseconds);
                 if(!items.Any(p=>p.HasValue())&&partial.Any(p=>p.HasValue()))Host.Log("firstProviderMs="+uptime.ElapsedMilliseconds);
                 bool googleOnly=partial[1].pending&&partial.All(p=>p.id==1||!p.pending);
-                foreach(var p in previous)partial[p.id]=RefreshPolicy.Merge(p,partial[p.id]);
+                RefreshPolicy.MergeAll(previous,partial);
+                PreserveReplacements(partial);
                 items=partial;
                 if(googleOnly){
                     // Release refresh for all other services. A later round joins
@@ -600,14 +657,15 @@ internal sealed partial class Popup:Form {
             if(closing||round!=generation)return;
             foreach(var p in previous){
                 if(p.HasValue())missing.Add(p.id);
-                result[p.id]=RefreshPolicy.Merge(p,result[p.id]);
             }
+            RefreshPolicy.MergeAll(previous,result);
+            PreserveReplacements(result);
             foreach(var p in result)if(p.HasValue()&&!p.stale)missing.Remove(p.id);
             items=result;at=Readers.Now;
         }catch(Exception e){
             if(round!=generation)return;
             Host.Log("Collect "+e.GetType().Name);
-            foreach(var p in items)if(p.pending){
+            foreach(var p in items)if(p.pending&&!replaced.Contains(p.id)){
                 p.pending=false;
                 if(p.HasValue()){p.stale=true;missing.Add(p.id);}
             }
@@ -676,8 +734,10 @@ internal sealed partial class Popup:Form {
                 gap=result;geometry=Readers.Now+(!measured||gap.IsEmpty?1:5);
             }
             var list=new List<Tuple<int,string>>();
-            foreach(var p in items){
+            foreach(var source in items){
+                var p=source.Display();
                 if(hidden.Contains(p.id))continue;
+                if(source.unavailable){list.Add(Tuple.Create(p.id,"—"));continue;}
                 if(p.starting&&p.pending&&!p.HasValue()){list.Add(Tuple.Create(p.id,"…"));continue;}
                 string prior=p.stale?"≈":"";
                 if(p.balances.Count>0){
@@ -704,11 +764,21 @@ internal sealed partial class Popup:Form {
         if(!Host.Check||testing||!ready||busy||at==0||items.Any(p=>p.pending))return;testing=true;
         try{
             Host.Log("dataMs="+uptime.ElapsedMilliseconds);
+            if(!items.Select(x=>x.id).SequenceEqual(new[]{0,1,2,3,4,6,7,8,9,10}))throw new Exception("Provider inventory");
+            foreach(var root in items){
+                var secondary=root.Accounts().Skip(1).FirstOrDefault(q=>q.selectable);
+                if(secondary==null)continue;
+                var probe=new AccountChoices();
+                var copy=root.Snapshot();
+                if(!probe.Select(copy,secondary.entry)||copy.Display()!=secondary||
+                    !probe.Select(copy,"auto")||copy.Display()!=copy)throw new Exception("Account display");
+                Host.Log("In-memory secondary display PASS source="+root.id);
+            }
             Host.Log("connected ids="+String.Join(",",items.Where(p=>p.HasValue()).Select(p=>p.id)));
             foreach(var q in items){
                 Host.Log("source="+q.id+" detected="+q.detected+" masked="+(q.account!="")+
-                    " tier="+(q.id==1||q.id==3?q.plan:(q.plan!="").ToString())+" membership="+(q.membership!="")+" extra="+q.extraAccounts.Count+
-                    " inactive="+q.otherAccounts.Count+" windows="+q.rows.Count+" balances="+q.balances.Count+
+                    " tier="+(q.id==1||q.id==3?q.plan:(q.plan!="").ToString())+" extra="+q.extraAccounts.Count+
+                    " signed="+q.authenticated+" resets="+q.rows.Count(r=>r.reset.HasValue)+" inactive="+q.otherAccounts.Count+" windows="+q.rows.Count+" balances="+q.balances.Count+
                     " state="+(q.HasValue()?"ok":q.note));
             }
             if(!items[1].rows.Any())Host.Log("Antigravity "+items[1].note);

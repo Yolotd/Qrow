@@ -31,15 +31,34 @@ internal static class SignIn {
         }
     }
     static int pending;
+    internal static volatile bool Completed;
+    internal static bool Detach(Provider p)=>p.independent&&p.removable&&Detach(Root(p.id),p.profileHome);
+    internal static bool Detach(string root,string home){
+        if(!CompletedHomes(root).Contains(home,StringComparer.OrdinalIgnoreCase))return false;
+        var marker=Path.Combine(home,".ready");
+        LocalData.Validate(marker);
+        var removed=Path.Combine(home,".detached");
+        LocalData.Validate(removed);
+        File.Move(marker,removed);
+        return true;
+    }
     internal static bool Busy=>Volatile.Read(ref pending)!=0;
 
+    internal static string UsagePage(int id){
+        switch(id){
+            case 2:return "https://claude.ai/settings/usage";
+            case 4:return "https://cursor.com/dashboard";
+            case 6:return "https://grok.com/dashboard/usage";
+            default:return "";
+        }
+    }
     internal static string Guide(int id){
         switch(id){
             case 0:return "https://learn.chatgpt.com/docs/auth";
             case 1:return "https://antigravity.google/docs/install/";
             case 2:return "https://code.claude.com/docs/en/authentication";
             case 3:return "https://cli.github.com/manual/gh_auth_login";
-            case 5:return "https://geminicli.com/docs/get-started/authentication/";
+
             case 6:return "https://docs.grok.com/build/agents-window/help/getting-started/install";
             default:return "";
         }
@@ -181,8 +200,10 @@ internal static class SignIn {
                 CheckDirectory(folder);
                 LocalData.Validate(binary);
                 using(var locked=new FileStream(binary,FileMode.Open,FileAccess.Read,FileShare.Read)){
-                    if(Publisher.Allowed(id,binary,LoginCommand(id))&&ConfirmProfile(binary,folder,id,true))
+                    if(Publisher.Allowed(id,binary,LoginCommand(id))&&ConfirmProfile(binary,folder,id,true)){
                         RecordCompletion(folder,login.ExitCode);
+                        Completed=true;
+                    }
                 }
             }
         }catch(Exception){} // No paths, account identifiers or login output in logs.
@@ -191,6 +212,7 @@ internal static class SignIn {
     internal static string Open(int id){
         if(!Independent(id))return Guide(id)==""?"暂不支持添加账号":"请查看官方登录指引";
         if(Interlocked.CompareExchange(ref pending,1,0)!=0)return "登录进行中";
+        Completed=false;
         bool started=false;
         try{
             var detected=new Detection();

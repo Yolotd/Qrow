@@ -109,3 +109,18 @@ html,body,#panel,#panel .native{background:transparent}
  .native .intro h2{font-size:14px;overflow-wrap:anywhere}
  .native .detailActions button:not(.tool){padding-inline:5px}
 }
+
+.native .detailTools,.native .profileName,.native .displaying,.native .profileTools{display:flex;align-items:center;gap:5px}
+.native .detailTools{flex:none}
+.native .profile{padding:12px 2px;border-bottom:1px solid var(--line);font-size:13px}
+.native .profileName{justify-content:space-between}
+.native .profileName b,.native .profileMeta{min-width:0;overflow-wrap:anywhere}
+.native .profileMeta{margin-top:4px;font-variant-numeric:tabular-nums}
+.native .displaying{flex:none;color:var(--blue);gap:3px}
+.native .profileTools:not(:empty),.native .removal{margin-top:9px;flex-wrap:wrap}
+.native .profile .action{padding:5px 9px;font-size:12px}
+.native .profileTools button[data-act^="remove"]{color:var(--sub)}
+.native .removal span{flex:1 0 100%}
+.native .profile+.accountLine{margin-top:5px}
+.native .intro>div:first-child{overflow-wrap:anywhere}
+.native .device .providerName small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

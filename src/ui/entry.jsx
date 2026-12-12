@@ -7,7 +7,21 @@ import {Popover,PopoverTrigger,PopoverContent,PopoverTitle} from '@ui-sdk/react/
 
 import {host,send,regions,shortNames,connected,money,primary,stamp,amount,timing,defaults,payload} from './live'
 
+const accounts=p=>[p,p.alternate,...(p.extraAccounts||[])].filter(Boolean)
+function deviceStatus(p){
+ const count=accounts(p).filter(a=>a.note!=='重复登录').length
+ const a=shown(p)
+ const state=a.account||(connected(p)?(p.name===a.via?'':a.via):p.note||p.via)
+ return [count>1?count+' 个账号':'',p.unavailable?'固定账号不可用':a.plan,p.unavailable?'':state].filter(Boolean).join(' · ')
+}
+function shown(p){
+ const all=accounts(p).filter(a=>a.note!=='重复登录')
+ const selected=all.find(a=>p.displayEntry&&a.entry===p.displayEntry&&connected(a))
+ if(!selected||selected===p)return {...p,extraAccounts:p.extraAccounts?.filter(a=>a.note!=='重复登录')}
+ return {...selected,id:p.id,name:p.name,pending:p.pending,alternate:null,extraAccounts:all.filter(a=>a!==selected)}
+}
 const paths={
+ account:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4.5 21a7.5 7.5 0 0 1 15 0',
  update:'M12 4v11m-4-4 4 4 4-4M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3',
  back:'M14.5 5 7.5 12l7 7',next:'m9 5 7 7-7 7',down:'m5 9 7 7 7-7',
  refresh:'M20 10a8 8 0 1 0-.8 6M20 4v6h-6',
@@ -50,6 +64,9 @@ function Balances({p}){
  return <span className="balances">{p.balances.map(b=><strong className="balance" key={b.currency}>{money(b)}</strong>)}</span>
 }
 function Summary({p,used,now,view}){
+ if(p.unavailable)return <button className="summary item monetary" data-act={'windows:'+p.id} onClick={view}>
+  <span className="label"><Logo id={p.id}/><b>{p.name}</b><small>固定账号不可用</small></span><span>—</span><Icon n="next"/>
+ </button>
  const r=primary(p)
  const extra=r&&p.rows.find(b=>b.group===r.group&&b.period!==r.period)
  const secondary=extra&&amount(extra,used,now)
@@ -88,16 +105,16 @@ function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu}){
   <GlassTabs aria-label="平台" className="platformTabs" size="sm" value={String(p.id)} onValueChange={v=>turn(Number(v))}
    options={top.map(q=>({value:String(q.id),'aria-label':q.name,label:<span className="provider" title={q.name}>
     <Logo id={q.id}/><span className="tabName" data-name={shortNames[q.id]}/>
-    {primary(q)?<Rail r={primary(q)} {...{used,now}}/>:<span className="balanceSpacer"/>}
+    {!q.unavailable&&primary(q)?<Rail r={primary(q)} {...{used,now}}/>:<span className="balanceSpacer"/>}
    </span>}))}/>
   {visible.length>tabCount&&<Popover open={menu} onOpenChange={v=>{if(v)measureMenu();setMenu(v)}}>
    <PopoverTrigger className="tool moreBtn action" aria-label="更多平台"><ButtonGlass/><Icon n="more"/></PopoverTrigger>
    <PopoverContent side="top" align="end" sideOffset={12} collisionPadding={8} style={{'--list-height':listHeight+'px'}} className={'platformPopup'+(motion?'':' still')}>
     <PopoverTitle>全部平台<span>{used?'已用':'剩余'}</span></PopoverTitle>
     <div className="pop scroll">{visible.map(q=>{
-     const quota=primary(q),value=quota&&amount(quota,used,now)
+     const quota=!q.unavailable&&primary(q),value=quota&&amount(quota,used,now)
      return <Action key={q.id} onClick={()=>turn(q.id)}><Logo id={q.id}/>{q.name}
-      {quota?<><span>{quota.period}</span><b>{value==null?'—':value+'%'}</b></>:<Balances p={q}/>}
+      {q.unavailable?<span>—</span>:quota?<><span>{quota.period}</span><b>{value==null?'—':value+'%'}</b></>:<Balances p={q}/>}
      </Action>
     })}</div>
    </PopoverContent>
@@ -106,26 +123,54 @@ function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu}){
 }
 function AccountLine({p,includePlan=false}){
  if(!p.account)return includePlan&&p.plan?<div className="accountLine"><span>套餐</span><small>{p.plan}</small></div>:null
- return <div className="accountLine"><span>{p.account}</span><small>{p.plan||p.membership}</small></div>
+ return <div className="accountLine"><span>{p.account}</span><small>{p.plan}</small></div>
 }
 function OtherAccounts({p}){
  return p.otherAccounts?.map((name,i)=><div key={i} className="accountLine inactive"><span>{name}</span><small>未激活</small></div>)
 }
-function Connect({p,refresh,used,now}){
+function Profiles({p,used,now,busy}){
+ const [removing,confirm]=useState(null)
+ const list=accounts(p)
+ const choose=entry=>send('display:'+p.id+':'+entry)
+ return <>
+  {p.pinned&&<div className="line"><small>{p.unavailable?'固定账号不可用':'首页和任务栏'}</small><Action data-act="follow" onClick={()=>choose('auto')}>跟随当前</Action></div>}
+  {list.map((a,i)=>{
+   const active=p.displayEntry?a.entry===p.displayEntry:i===0
+   const r=primary(a),left=r&&amount(r,used,now)
+   const quota=r?r.period+(used?'已用 ':'剩余 ')+(left==null?'—':left+'%'):a.balances?.map(money).join(' / ')
+   if(!a.account&&!a.plan&&!quota&&!a.removable&&list.length===1)return null
+   return <section className="profile" key={a.entry||i}>
+    <div className="profileName"><b>{a.account||(list.length>1?'账号 '+(i+1):a.via)}</b>
+     {active&&!p.unavailable&&connected(a)&&<small className="displaying"><Icon n="check"/>{p.pinned&&!p.unavailable?'已固定':'展示中'}</small>}</div>
+    <div className="profileMeta"><small>{[a.plan,quota,a.stale?'上次 '+stamp(a.updatedAt):a.note].filter(Boolean).join(' · ')}</small></div>
+    {removing&&removing===a.entry?<div className="line removal">
+     <span>停止跟踪，保留官方登录？</span>
+     <Action data-act="cancelDetach" onClick={()=>confirm(null)}>取消</Action>
+     <Action disabled={busy} data-act="confirmDetach" onClick={()=>{confirm(null);send('detach:'+p.id+':'+a.entry)}}>确认移除</Action>
+    </div>:<div className="profileTools">
+     {a.selectable&&list.filter(connected).length>1&&!(active&&p.pinned&&!p.unavailable)&&<Action data-act={'display:'+i} onClick={()=>choose(a.entry)}>固定展示</Action>}
+     {a.removable&&<Action disabled={busy} data-act={'remove:'+i} onClick={()=>confirm(a.entry)}>移除</Action>}
+    </div>}
+   </section>
+  })}
+  <OtherAccounts p={p}/>
+ </>
+}
+function Connect({p,refresh,used,now,busy,add}){
  const routes=regions[p.id]
  const state=!connected(p)&&['未登录','未订阅','登录已过期','无查询权限','未安装','未连接','暂无额度数据','未获取到额度','未提供额度','未提供余额','已登录','仅历史账号','未安装额度查询组件','不限量'].includes(p.note)?p.note:''
  return <div className="connection">
-  <div className="line"><b>{p.via}</b><small>{connected(p)?'已连接':state||(p.detected?'已安装':'未检测到')}</small></div>
-  <AccountLine p={p} includePlan/><OtherAccounts p={p}/>
-  {p.alternate&&<Alternate p={p.alternate} used={used} now={now}/>}
-  {p.extraAccounts?.map((q,i)=><Alternate key={i} title={'账号 '+(i+2)} p={q} used={used} now={now}/>)}
-  {!state&&p.note&&<p>{p.note}</p>}
+  <div className="line"><b>{p.via}</b><small>{connected(p)?'已连接':p.authenticated?'已登录':state||(p.detected?'已安装':'未检测到')}</small></div>
+  <Profiles {...{p,used,now,busy}}/>
+  {(!state||p.authenticated)&&p.note&&!p.account&&!p.plan&&!connected(p)&&<p>{p.note}</p>}
+  {!routes&&p.id!==4&&p.detected&&<Action data-act="addHere" onClick={add}>{p.independent||p.id===0?'添加账号':'登录指引 ↗'}</Action>}
   {p.regions?.map(r=><p key={r.label}>{[r.label,r.plan!==p.plan&&r.plan,r.connected?'已连接':r.note||'未连接'].filter(Boolean).join(' · ')}</p>)}
   {routes?<><div className="portals">
    {routes.map(([id,label])=><Action key={id} data-act={'region:'+id} onClick={()=>send('region:'+id)}>{label} ↗</Action>)}
    <Action className="accent" data-act={'authorize:'+p.id} onClick={()=>send('authorize:'+p.id)}>本机授权</Action>
   </div></>:
   p.action&&(!p.detected||p.note?.includes('未安装')||p.note==='未连接')&&<Action className="accent" data-act={'link:'+p.id} onClick={()=>send('link:'+p.id)}>官方安装指引 ↗</Action>}
+  {[2,4,6].includes(p.id)&&!connected(p)&&<Action data-act="usagePage" onClick={()=>send('usagePage:'+p.id)}>官方用量 ↗</Action>}
   <Action data-act="refresh" onClick={refresh}>重新检测</Action>
  </div>
 }
@@ -154,7 +199,7 @@ function Details({p,visible,used,now,toolbar,reload,status,go,turn,menu,setMenu,
   {toolbar}
   <div className="scroll content" key={p.id}>
    <div className="natural data">
-    <section className="intro"><div><h2>{p.name}</h2><small>{[!p.account&&p.plan,status].filter(Boolean).join(' · ')}</small></div>{reload}</section>
+    <section className="intro"><div><h2>{p.name}</h2><small>{[!p.account&&p.plan,status].filter(Boolean).join(' · ')}</small></div><div className="detailTools"><Tool icon="account" name="管理账号" action="accounts" act={()=>go('info')}/>{reload}</div></section>
     <AccountLine p={p}/>
     {p.note&&<p className="note">{p.note}</p>}
     {p.balances.map(b=><div className="line funds" key={b.currency}><span>余额</span><strong className="balance">{money(b)}</strong></div>)}
@@ -196,7 +241,11 @@ function Transparency({value,enabled,save}){
 function App(){
  const [data,setData]=useState(defaults)
  const [page,setPage]=useState('home')
+ const [error,setError]=useState('')
+ const [origin,setOrigin]=useState('all')
+ const [loginOrigin,setLoginOrigin]=useState('add')
  const [login,setLogin]=useState('')
+ const [loginId,setLoginId]=useState(null)
  const [returnPage,setReturnPage]=useState('home')
  const update=data.update||{}
  const showUpdate=()=>{setReturnPage(page);go('update')}
@@ -208,12 +257,18 @@ function App(){
  const cooldownTimer=useRef(null)
  const lastHeight=useRef(0)
  const {items,busy,time,used,dark,interval,strip,width,motion,hidden}=data
- const visible=items.filter(q=>(connected(q)||q.starting&&q.pending)&&!hidden.includes(q.id))
+ const overview=items.map(shown)
+ const visible=overview.filter(q=>(connected(q)||q.starting&&q.pending)&&!hidden.includes(q.id))
  useLayoutEffect(()=>{if(visible.length<2)setMenu(false)},[visible.length])
- const p=items.find(q=>q.id===active)
- const go=value=>{setMenu(false);setPage(value)}
+ const p=(page==='detail'?overview:items).find(q=>q.id===active)
+ const go=value=>{setError('');if(value==='info'&&page!=='confirmLogin')setOrigin(page==='detail'?'detail':'all');setMenu(false);setPage(value)}
+ function add(q){
+  if(q.independent||q.id===0){setLoginOrigin(page);setActive(q.id);go('confirmLogin')}
+  else if(regions[q.id])send('authorize:'+q.id)
+  else send('guide:'+q.id)
+ }
  const turn=id=>{setActive(id);go('detail')}
- const back=()=>{if(page==='home')send('hide');else go(page==='update'?returnPage:page==='confirmLogin'?'add':['info','add'].includes(page)?'all':'home')}
+ const back=()=>{if(page==='home')send('hide');else go(page==='update'?returnPage:page==='confirmLogin'?loginOrigin:page==='info'?origin==='detail'&&visible.some(q=>q.id===active)?'detail':'all':page==='add'?'all':'home')}
  const waitingForGoogle=!busy&&items[1]?.pending&&!hidden.includes(1)
  const status=cooldown||(busy?'正在刷新…':waitingForGoogle?'AG 刷新中':data.failed?'部分读取失败':time?(items.some(connected)?stamp(time)+' 更新':'未读到额度'):'暂未更新')
  const detailStatus=cooldown||(p?.stale?'上次 '+stamp(p.updatedAt):p?.updatedAt?stamp(p.updatedAt)+(p.pending?' · 刷新中':' 更新'):status)
@@ -236,6 +291,7 @@ function App(){
     setOpen(true)
    }else if(m.kind==='hide'){
     setMenu(false);setOpen(false)
+   }else if(m.kind==='accountError'){setError(m.message)
    }else if(m.kind==='login'){
     setLogin(m.message)
    }else if(m.kind==='update'||m.kind==='showUpdate'){
@@ -300,7 +356,7 @@ function App(){
   return <>
    {toolbar}
    <div className="scroll content"><div className="natural list">{visible.length?
-    visible.map(q=><Summary key={q.id} p={q} {...{now,used}} view={()=>turn(q.id)}/>):empty}
+    visible.map(q=><Summary key={q.id} p={q} {...{now,used}} view={()=>{setActive(q.id);go(q.unavailable?'info':'detail')}}/>):empty}
    </div></div>
    <footer><Action data-act="all" className="manage" onClick={()=>go('all')}>我的 AI <span>{visible.length}/{items.length}</span><Icon n="next"/></Action><small>{status}</small>{reload}</footer>
   </>
@@ -312,17 +368,13 @@ function App(){
     {page==='all'&&<Action data-act="add" onClick={()=>go('add')}>添加账号<Icon n="next"/></Action>}
     {page==='add'&&<>
      {login&&<p role="status">{login}</p>}
-     {items.filter(q=>q.id!==4).map(q=><Action key={q.id} data-act={'add:'+q.id} onClick={()=>{
-      if(q.independent||q.id===0){setActive(q.id);go('confirmLogin')}
-      else if(regions[q.id])send('authorize:'+q.id)
-      else send('guide:'+q.id)
-     }}><Logo id={q.id}/>{q.name}<small>{q.independent||q.id===0?'独立登录':regions[q.id]?'本机授权':'登录指引 ↗'}</small></Action>)}
+     {items.filter(q=>q.id!==4).map(q=><Action key={q.id} data-act={'add:'+q.id} onClick={()=>add(q)}><Logo id={q.id}/>{q.name}<small>{q.independent||q.id===0?'独立登录':regions[q.id]?'本机授权':'登录指引 ↗'}</small></Action>)}
      <Action onClick={()=>{refresh();go('all')}}>重新检测</Action>
     </>}
     {page==='confirmLogin'&&<section className="release">
      <p>用独立目录登录 {p?.name}，保留当前账号。登录时请保持 Qrow 运行。</p>
      <div className="line"><Action onClick={back}>取消</Action>
-      <Action className="accent" data-act="addAccount" onClick={()=>{setLogin('正在打开登录…');go('add');send('addAccount:'+p.id)}}>继续登录</Action>
+      <Action className="accent" data-act="addAccount" onClick={()=>{setLoginId(p.id);setLogin('正在打开登录…');go(loginOrigin);send('addAccount:'+p.id)}}>继续登录</Action>
      </div>
     </section>}
     {page==='update'&&<section className="release">
@@ -339,7 +391,7 @@ function App(){
     {page==='all'&&(items.length?<>
      {items.map(q=><div className="device" key={q.id}>
       <Action data-act={'info:'+q.id} onClick={()=>{setActive(q.id);go('info')}}><Logo id={q.id}/>
-       <span className="providerName"><b>{q.name}</b><small>{[q.plan||q.membership,q.account||(connected(q)?(q.name===q.via?'':q.via):q.note||q.via)].filter(Boolean).join(' · ')}</small></span>
+       <span className="providerName"><b>{q.name}</b><small>{deviceStatus(q)}</small></span>
        {!connected(q)&&<span className="tag">{regions[q.id]?'连接':q.detected?'查看原因':'安装指引'}</span>}<Icon n="next"/>
       </Action>
       {connected(q)&&<Action className="visibility" data-act={'visible:'+q.id} aria-label={'显示 '+q.name} aria-pressed={!hidden.includes(q.id)} onClick={()=>toggle(q.id)}><Switch on={!hidden.includes(q.id)}/></Action>}
@@ -347,7 +399,9 @@ function App(){
     </>:empty)}
     {page==='info'&&p&&<>
      {connected(p)&&!hidden.includes(p.id)&&<Action onClick={()=>turn(p.id)}>查看{p.id===7?'余额':'额度'}<Icon n="next"/></Action>}
-     <Connect {...{p,refresh,used,now}}/>
+     {error&&<p role="alert">{error}</p>}
+     {login&&p.id===loginId&&<p role="status">{login}</p>}
+     <Connect {...{p,refresh,used,now,busy:busy||items.some(q=>q.pending),add:()=>add(p)}}/>
     </>}
     {page==='settings'&&<>
      <p>弹窗宽度</p><Choices label="弹窗宽度" options={['自动','宽版','紧凑','窄版']} value={Math.max(0,widthValues.indexOf(width))} change={i=>pref('width',widthValues[i])}/>

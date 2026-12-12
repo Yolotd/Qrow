@@ -31,10 +31,14 @@ class PrivacyTests {
             calls=0;
             var p=new Provider(id,"fixture","",false);
             Readers.QueryAccounts(p,folder,Simulate).GetAwaiter().GetResult();
-            Assert(!Readers.Json(p).Contains(marker)&&!Readers.Json(p).Contains("accountKey"),"serialized secret");
+            Assert(!Readers.Json(p).Contains(marker)&&!Readers.Json(p).Contains("accountKey")&&!Readers.Json(p).Contains("displayKey"),"serialized secret");
             return p;
         }
         try{
+            foreach(int id in new[]{7,8,9,10}){
+                var blank=Query(id);
+                Assert(!blank.HasValue()&&calls==0&&blank.extraAccounts.Count==0,"clean profile must make no requests");
+            }
             Assert(LocalData.PlanSlots==5&&Name(0,0)==routes[0].Variable,"legacy slot");
             try{Name(0,5);throw new Exception("overflow slot");}catch(ArgumentException){}
             try{LocalData.ReadPlanKey(folder,"..\\unauthorized");throw new Exception("unexpected filename");}catch(ArgumentException){}
@@ -47,14 +51,29 @@ class PrivacyTests {
             try{LocalData.Decode(Name(0,2),cipher);throw new Exception("cross-account swap");}catch(CryptographicException){}
             foreach(int id in new[]{8,9,10}){
                 var p=Query(id);
-                Assert(calls==10&&p.rows.Count==2&&p.extraAccounts.Count==8&&p.plan=="Pro","primary region totals");
-                Assert(p.extraAccounts.All(a=>a.rows.Count==1&&a.plan=="Max"&&a.accountKey!="")&&
-                    p.extraAccounts.Select(a=>a.accountKey).Distinct().Count()==8&&
-                    p.extraAccounts.Select(a=>a.account).Distinct().Count()==8,"separate accounts");
+                var accounts=new[]{p}.Concat(p.extraAccounts).ToArray();
+                Assert(calls==10&&p.rows.Count==1&&p.extraAccounts.Count==9&&p.plan=="Pro","primary region isolation");
+                Assert(accounts.All(a=>a.rows.Count==1&&a.regions.Count==1&&a.accountKey!=""&&a.displayKey!="")&&
+                    accounts.Select(a=>a.accountKey).Distinct().Count()==10&&accounts.Select(a=>a.displayKey).Distinct().Count()==10&&
+                    accounts.Select(a=>a.account).Distinct().Count()==10,"separate accounts");
+                foreach(var region in routes.Where(r=>r.Id==id)){
+                    int regionId=Array.IndexOf(routes,region);
+                    var group=accounts.Where(a=>a.via==region.Label).ToArray();
+                    Assert(group.Length==5&&group[0].plan=="Pro"&&group.Skip(1).All(a=>a.plan=="Max"),"isolated regional plans");
+                    for(int slot=0;slot<5;slot++){
+                        LocalData.ReadPlanKey(folder,Name(regionId,slot),out var expectedTag);
+                        Assert(group[slot].displayKey==expectedTag&&group[slot].action==region.Console&&
+                            group[slot].Primary().left==90-regionId*5-slot,"regional display preference or quota mixed");
+                    }
+                }
             }
             var deep=Query(7);
             Assert(calls==5&&deep.rows.Count==0&&deep.balances.Single().amount=="1.1234"&&deep.extraAccounts.Count==4,"DeepSeek slots");
             Assert(deep.extraAccounts.Last().balances.Single().amount=="5.1234","independent balances");
+            var savedTag=deep.extraAccounts[0].displayKey;
+            Assert(savedTag!=""&&Query(7).extraAccounts[0].displayKey==savedTag,"unstable display tag");
+            LocalData.SetPlanKey(folder,Name(6,1),Value(6,1));
+            Assert(Query(7).extraAccounts[0].displayKey!=savedTag,"replacement kept prior preference tag");
             LocalData.SetPlanKey(folder,Name(6,0),null);
             deep=Query(7);
             Assert(calls==4&&!deep.HasValue()&&deep.extraAccounts[0].balances.Single().amount=="2.1234","disconnect isolation");
@@ -67,7 +86,49 @@ class PrivacyTests {
         }
         Console.WriteLine("API account isolation PASS: 35 slots, no overwrite, duplicate guard, balances, plans and disconnect");
     }
+    static void FieldChecks(){
+        Provider Sample(int id,object response){
+            var p=new Provider(id,"sample","",true);
+            Readers.ParsePlan(p,Readers.Json(response));
+            return p;
+        }
+        foreach(int id in new[]{7,8,9,10}){
+            var labelled=Sample(id,new{user=new{email="tester@example.invalid"}});
+            Assert(labelled.account.Contains("•••")&&!Readers.Json(labelled).Contains("tester@"),"masked API identity");
+            var conflict=Sample(id,new{user=new{email="tester@example.invalid"},data=new{account=new{email="other@example.invalid"}}});
+            Assert(conflict.account==""&&!conflict.HasValue()&&conflict.note.Contains("变化"),"API identity conflict");
+        }
+        var deep=Sample(7,new{is_available=false,balance_infos=new[]{
+            new{currency="USD",total_balance="-0.000000000000000000001",granted_balance="10.00",topped_up_balance="100.00"},
+            new{currency="CNY",total_balance="0",granted_balance="0",topped_up_balance="0"}}});
+        Assert(deep.balances.Count==2&&deep.balances[0].amount=="-0.000000000000000000001"&&deep.balances[1].amount=="0.00"&&
+            deep.rows.Count==0&&deep.note=="余额不足","DeepSeek exact balances");
+        Assert(!Sample(7,new{balance_infos=new[]{new{currency="CNY",granted_balance="5"}}}).HasValue(),"missing total must not be inferred");
+        const string reset="2026-09-18T12:07:12Z";
+        long at=new DateTimeOffset(2026,9,18,12,7,12,TimeSpan.Zero).ToUnixTimeSeconds();
+        var kimi=Sample(8,new{code=0,data=new{kind="ok",quota=new{usages=new{
+            limit5h=new{usedRatio=0.13,resetAt=reset},limit7d=new{usedRatio=0,resetAt=reset}}}}});
+        Assert(kimi.rows.Count==2&&kimi.Primary().left==87&&kimi.Primary().reset==at&&kimi.rows.Single(r=>r.period=="每周").left==100,"Kimi ratio envelope");
+        var legacy=Sample(8,new{user=new{membership=new{level="LEVEL_INTERMEDIATE"}},usage=new{limit="100",used="3",remaining="97",resetTime=reset},
+            limits=new[]{new{window=new{duration=300,timeUnit="TIME_UNIT_MINUTE"},detail=new{limit="100",remaining="20",resetTime=reset}}}});
+        Assert(legacy.plan=="Allegretto"&&legacy.Primary().left==20&&legacy.rows.Count==2&&legacy.Primary().reset==at,"Kimi legacy count response");
+        Assert(!Sample(8,new{usages=new{limit_5h=new{reset_at=reset}}}).HasValue(),"missing Kimi ratio");
+        var zai=Sample(9,new{code=200,success=true,data=new{level="lite",limits=new object[]{
+            new{type="CREDIT_LIMIT",unit=3,number=5,usage=2000,currentValue=2005,remaining=0,percentage=100,nextResetTime=at*1000},
+            new{type="CREDIT_LIMIT",unit=6,number=1,percentage=20},
+            new{type="TIME_LIMIT",unit=5,number=1,usage=4000,currentValue=1800,remaining=2200}}}});
+        Assert(zai.plan=="Lite"&&zai.rows.Count==3&&zai.Primary().reset==at&&zai.Primary().left==0&&
+            zai.rows.Single(r=>r.period=="每月").left==55&&zai.rows.Single(r=>r.period=="每周").left==80,"Z.ai credit and monthly MCP");
+        var mm=Sample(10,new{base_resp=new{status_code=0},model_remains=new object[]{
+            new{model_name="video",current_interval_status=3,current_interval_remaining_percent=100,current_weekly_status=3,current_weekly_remaining_percent=100},
+            new{model_name="general",start_time=(at-18000)*1000,end_time=at*1000,current_interval_remaining_percent=80,
+                current_weekly_remaining_percent=40,weekly_end_time=(at+86400)*1000}}});
+        Assert(mm.rows.Count==2&&mm.Primary().left==80&&mm.Primary().reset==at&&mm.rows.Last().reset==at+86400,"MiniMax percent-only intervals");
+        Assert(!Sample(10,new{base_resp=new{status_code=1004},model_remains=new[]{new{current_interval_remaining_percent=100}}}).HasValue(),"MiniMax rejected authorization");
+        Console.WriteLine("API field checks PASS: DeepSeek exact money, Kimi legacy and ratio, GLM/Z.ai credits and MCP, MiniMax resets");
+    }
     static void Main(){
+        FieldChecks();
         var marker=Guid.NewGuid().ToString("N");
         var folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"private-test-"+marker);
         var file=Path.Combine(folder,"appearance.dat");

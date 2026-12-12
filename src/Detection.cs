@@ -16,7 +16,7 @@ internal sealed class Detection {
     static readonly string[] InstallKeys = { @"Software\Microsoft\Windows\CurrentVersion\Uninstall", @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" };
     readonly List<Tuple<string,string>> registered = new List<Tuple<string,string>>();
     public readonly string Codex, Agy, Gh, Grok, Mmx, MmxArgs, FallbackAgy, ClaudeCli;
-    public readonly bool Claude, Desktop, Ide, Copilot, Cursor, Gemini, GrokBot;
+    public readonly bool Claude, Desktop, Ide, Copilot, Cursor, GrokBot;
     public readonly string KimiDesktop, ZCodeDesktop, MiniDesktop;
     public readonly bool Bundled;
     public static string Pick(params string[] paths) {
@@ -59,7 +59,7 @@ internal sealed class Detection {
                 foreach(string sub in root.GetSubKeyNames()){
                     try{using(var k=root.OpenSubKey(sub)){
                         string name=k?.GetValue("DisplayName") as string;
-                        if(String.IsNullOrEmpty(name)||!new[]{"Antigravity","Cursor","Claude","Grok Bot","Grok Build","Codex","GitHub CLI","GitHub Copilot","Gemini CLI","ZCode","Kimi Code","MiniMax Code"}.Any(p=>name.StartsWith(p,StringComparison.OrdinalIgnoreCase)))continue;
+                        if(String.IsNullOrEmpty(name)||!new[]{"Antigravity","Cursor","Claude","Grok Bot","Grok Build","Codex","GitHub CLI","GitHub Copilot","ZCode","Kimi Code","MiniMax Code"}.Any(p=>name.StartsWith(p,StringComparison.OrdinalIgnoreCase)))continue;
                         foreach(string value in new[]{"InstallLocation","DisplayIcon"}) {
                             string p=k.GetValue(value) as string;
                             if(String.IsNullOrWhiteSpace(p))continue;
@@ -133,8 +133,8 @@ internal sealed class Detection {
             ??Search("claude.exe");
         Claude=Package("AnthropicPBC.Claude_fnn82j28hfe8t")!=null||App("Claude","Claude.exe")!=null||File.Exists(Path.Combine(Local,@"AnthropicClaude\claude.exe"))||Search("claude-desktop-msstore.exe")!=null;
         Copilot=Search("copilot.exe")!=null||App("GitHub Copilot","copilot.exe")!=null;
-        Gemini=Search("gemini.cmd")!=null||Search("gemini.exe")!=null||File.Exists(Path.Combine(Roaming,@"npm\gemini.cmd"));
-        GrokBot=App("Grok Bot","Grok Bot.exe")!=null;
+
+        GrokBot=App("Grok Bot","Grok Bot.exe")!=null||App("Grok Build","Grok Build.exe")!=null;
     }
 }
 }

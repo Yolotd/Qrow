@@ -38,10 +38,22 @@ internal sealed class Provider {
     }
     public long updatedAt;
     public string account="";
-    public string membership="";
-    // Not serialized by JavaScriptSerializer. The identifier is scoped to one
-    // process and cannot be used to correlate names across installations.
-    internal string accountKey="";
+    // Only the transient handle crosses into WebView. Never send keys or profile paths.
+    internal string accountKey="",displayKey="",profileHome="";
+    public string entry=Guid.NewGuid().ToString("N");
+    public string displayEntry="";
+    public bool pinned,unavailable;
+    public bool authenticated=>signedIn==true;
+    public bool removable=>profileHome!="";
+    public bool selectable=>ChoiceKey!=""&&HasValue()&&!stale;
+    internal string ChoiceKey=>id>=7?displayKey:accountKey;
+    internal IEnumerable<Provider> Accounts(){
+        yield return this;
+        if(alternate!=null)yield return alternate;
+        foreach(var a in extraAccounts)yield return a;
+    }
+    internal Provider Display()=>Accounts().FirstOrDefault(a=>a.entry==displayEntry&&a.HasValue())??this;
+    internal Provider Snapshot()=> (Provider)MemberwiseClone();
     internal bool? signedIn;
     internal int sessionCount=-1;
     public List<string> otherAccounts=new List<string>();
@@ -74,11 +86,11 @@ internal sealed class Provider {
         if(HasValue())return this;
         var selected=extraAccounts.FirstOrDefault(x=>x.HasValue())??(alternate?.HasValue()==true?alternate:null);
         if(selected==null)return this;
-        selected.name=name;selected.action=action;
+        selected.name=name;if(selected.action=="")selected.action=action;
         selected.extraAccounts=extraAccounts.Where(x=>x!=selected).ToList();
         if(alternate!=selected)selected.alternate=alternate;
         extraAccounts=new List<Provider>();alternate=null;
-        if(account!=""||otherAccounts.Count>0)selected.extraAccounts.Insert(0,this);
+        if(account!=""||removable||otherAccounts.Count>0||accountKey!=""||authenticated)selected.extraAccounts.Insert(0,this);
         return selected;
     }
 }
@@ -114,23 +126,68 @@ internal sealed class GoogleFlight {
         }
     }
 }
+internal sealed class AccountChoices {
+    readonly Dictionary<int,string> choices=new Dictionary<int,string>();
+    readonly string folder;
+    internal AccountChoices(string path=null){
+        folder=path;
+        if(folder==null)return;
+        foreach(int id in new[]{0,2,7,8,9,10}){
+            var key=LocalData.LoadChoice(folder,id);
+            if(key!="")choices[id]=key;
+        }
+    }
+    internal bool Select(Provider root,string entry){
+        string key="";
+        if(entry!="auto"){
+            var target=root.Accounts().FirstOrDefault(a=>a.entry==entry);
+            if(target==null||!target.selectable||root.Accounts().Count(a=>a.ChoiceKey==target.ChoiceKey)!=1)return false;
+            key=target.ChoiceKey;
+        }
+        if(folder!=null)LocalData.SaveChoice(folder,root.id,key);
+        if(key=="")choices.Remove(root.id);else choices[root.id]=key;
+        Apply(root);return true;
+    }
+    internal void Apply(Provider root){
+        root.pinned=choices.TryGetValue(root.id,out var key);
+        var match=root.pinned?root.Accounts().FirstOrDefault(q=>q.ChoiceKey==key&&q.HasValue()):null;
+        root.unavailable=root.pinned&&match==null;
+        root.displayEntry=(match??root).entry;
+    }
+}
 internal static class RefreshPolicy {
+    internal static void MergeAll(Provider[] previous,Provider[] results){
+        for(int i=0;i<results.Length;i++){
+            var old=previous.FirstOrDefault(q=>q.id==results[i].id);
+            if(old!=null)results[i]=Merge(old,results[i]);
+        }
+    }
     internal static Provider Merge(Provider previous,Provider current){
         if(current.pending)return previous;
-        if(current.HasValue()||!previous.HasValue()||current.id!=previous.id)return current;
-        bool temporary=current.note==Readers.QueryFailure||current.note.Contains("超时")||
-            current.note.Contains("请求过于频繁")||current.note.Contains("额度服务返回异常");
-        if(!temporary||current.signedIn==false||
-            current.accountKey!=""&&current.accountKey!=previous.accountKey||
-            current.account!=""&&current.account!=previous.account||
-            current.plan!=""&&current.plan!=previous.plan)return current;
-        // Never mutate a provider still held by a running query or another
-        // progress message. Keep its original successful timestamp.
-        return previous.LastSuccessful(current.note);
+        if(current.id!=previous.id)return current;
+        var old=previous.Accounts().ToArray();
+        Provider Retain(Provider q){
+            if(q.HasValue()||q.signedIn==false)return q;
+            var prior=q.accountKey==""?(q==current&&previous.accountKey==""?previous:null):
+                old.FirstOrDefault(x=>x.accountKey==q.accountKey&&x.HasValue());
+            if(prior==null||!prior.HasValue()||q.account!=""&&q.account!=prior.account||
+                q.plan!=""&&q.plan!=prior.plan)return q;
+            if(q.note!=Readers.QueryFailure&&!q.note.Contains("超时")&&!q.note.Contains("请求过于频繁")&&
+                !q.note.Contains("额度服务返回异常"))return q;
+            var copy=q.LastSuccessful(q.note);
+            copy.rows=prior.rows;copy.balances=prior.balances;copy.updatedAt=prior.updatedAt;
+            copy.account=prior.account;copy.plan=prior.plan;
+            return copy;
+        }
+        if(current.alternate==null&&current.extraAccounts.Count==0)return Retain(current);
+        var result=Retain(current).Snapshot();
+        if(current.alternate!=null)result.alternate=Retain(current.alternate);
+        result.extraAccounts=current.extraAccounts.Select(Retain).ToList();
+        return result;
     }
     public static long Next(long started,int minutes,Provider[] items){
         long due=started+minutes*60;
-        foreach(var p in items)foreach(var row in p.rows)
+        foreach(var p in items.SelectMany(q=>q.Accounts()))foreach(var row in p.rows)
             if(row.reset>started&&row.reset<due)due=row.reset.Value;
         return due;
     }
@@ -157,6 +214,11 @@ internal static partial class Readers {
     }
     static long? Epoch(object o,string field){
         var value=Num(o,field);return value>0&&value<253402300800?(long?)value:null;
+    }
+    static long? Moment(object data,string key){
+        var numeric=Num(data,key);
+        if(numeric>=1000000000000&&numeric<253402300800000)return (long)(numeric.Value/1000);
+        return Epoch(data,key)??Date(Str(data,key));
     }
     static void Add(Provider p,string key,string group,string period,double? value,long? reset) {
         if(value==null||value<0||value>100||p.rows.Any(r=>r.key==key)||p.rows.Count>=20)return;
@@ -226,32 +288,40 @@ internal static partial class Readers {
             p.note=Error(Str(reply,"response"));return;
         }
         var data=Get(command,"data");
-        p.plan=Subscription(data,"paidTier","subscription_plan","plan","tier");
+        p.plan=GoogleTier(data,"paidTier")??GoogleTier(data,"paid_tier")??
+            GoogleTier(data,"tier")??Subscription(data,"subscription_plan","plan");
         foreach(var group in Items(data,"groups")){
             foreach(var b in Items(group,"buckets")){
                 var id=Str(b,"id");var w=Str(b,"window");
                 if(id.Length==0||id.Length>64||!id.All(c=>char.IsLetterOrDigit(c)||c=='-'||c=='_'))continue;
                 string name=id.StartsWith("gemini-")?"Gemini":id.StartsWith("3p-")?"Claude 与 GPT":"其他模型";
                 if(w!="weekly"&&w!="5h")continue;
-                Add(p,id,name,w=="weekly"?"每周":"5 小时",(Num(b,"remaining_fraction")??Num(b,"remainingFraction"))*100,Date(Str(b,"reset_time"))??Date(Str(b,"resetTime")));
+                Add(p,id,name,w=="weekly"?"每周":"5 小时",(Num(b,"remaining_fraction")??Num(b,"remainingFraction"))*100,Moment(b,"reset_time")??Moment(b,"resetTime"));
             }
         }
     }
     public static void GrokUsage(Provider p,string json){
         var root=Parse(json);
         var q=Get(root,"billingConfig")??Get(root,"billing_config")??root;
-        p.plan=Subscription(q,"planName","plan_name","subscriptionType","subscription_type","plan");
+        var emails=new[]{Str(root,"email"),Str(Get(root,"account"),"email"),Str(q,"email"),Str(Get(q,"account"),"email")}
+            .Where(x=>AccountLabel(x)!="").Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if(emails.Length>1){ClearProfile(p,ChangedAccount);return;}
+        if(emails.Length==1)SetEmail(p,emails[0]);
+        var fields=new[]{"planName","plan_name","subscriptionType","subscription_type","plan"};
+        p.plan=Subscription(q,fields);
+        if(p.plan=="")p.plan=Subscription(root,fields);
         var window=Get(q,"currentPeriod")??Get(q,"current_period");
+        var end=Moment(window,"end")??Moment(q,"billingPeriodEnd")??Moment(q,"billing_period_end");
         string period=Str(window,"periodType")+Str(window,"period_type");
         var used=Number(q,"creditUsagePercent")??Number(q,"credit_usage_percent");
         if(used!=null){
             string label=period.EndsWith("WEEKLY")?"每周":period.EndsWith("MONTHLY")?"每月":"当前周期";
-            Add(p,"grok-credits","Grok Build",label,100-used,Date(Str(window,"end")));
+            Add(p,"grok-credits","Grok Build",label,100-used,end);
         }else{
             var cap=Number(Get(q,"monthlyLimit")??Get(q,"monthly_limit"),"val");
             var count=Number(Get(q,"used"),"val");
             if(cap>0&&count>=0&&count<=cap)
-                Add(p,"grok-month","Grok Build","每月",100-count*100/cap,Date(Str(q,"billingPeriodEnd"))??Date(Str(q,"billing_period_end")));
+                Add(p,"grok-month","Grok Build","每月",100-count*100/cap,end);
         }
         if(p.rows.Count==0)p.note="未提供额度";
     }
@@ -268,9 +338,10 @@ internal static partial class Readers {
 #endif
     }
     static readonly byte[] identitySecret=Guid.NewGuid().ToByteArray();
+    internal static byte[] accountSalt=Guid.NewGuid().ToByteArray();
     static string IdentityKey(string identity){
         if(String.IsNullOrEmpty(identity))return "";
-        using(var hmac=new HMACSHA256(identitySecret))
+        using(var hmac=new HMACSHA256(accountSalt))
             return Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(identity.ToUpperInvariant())));
     }
     static void SetEmail(Provider p,string raw){
@@ -300,13 +371,18 @@ internal static partial class Readers {
         if(Get(sessionResult,"sessions") is object[] listed)p.sessionCount=listed.Length;
         foreach(var session in Items(sessionResult,"sessions")){
             var address=Str(session,"email");
-            bool active=Get(session,"isActive") as bool?==true||activeId!=""&&Str(session,"sessionId")==activeId;
+            var flag=Get(session,"isActive") as bool?;
+            string sid=Str(session,"sessionId");
+            if(activeId!=""&&sid!=""&&flag.HasValue&&flag.Value!=(sid==activeId)){
+                ClearProfile(p,ChangedAccount);return;
+            }
+            bool active=flag==true||activeId!=""&&sid==activeId;
             if(active){
                 if(email!=""&&address!=""&&!String.Equals(email,address,StringComparison.OrdinalIgnoreCase)){
-                    p.note="登录账号已变化，请刷新";p.plan="";p.account="";p.accountKey="";
+                    ClearProfile(p,ChangedAccount);return;
                 }else if(p.account==""&&p.note=="")SetEmail(p,address);
             }else{
-                var label=MaskAccount(address);
+                var label=AccountLabel(address);
                 p.otherAccounts.Add(label==""?"账号 "+(p.otherAccounts.Count+2):label);
             }
         }
@@ -392,7 +468,10 @@ internal static partial class Readers {
         var entries=Parse(json) as object[];
         if(entries==null||entries.Length>64)return;
         var active=entries.Where(x=>Get(x,"active") as bool?==true).ToArray();
-        if(active.Length!=1||Str(active[0],"state")!="success"||IdentityKey(Str(active[0],"login"))!=p.accountKey)return;
+        if(active.Length!=1||Str(active[0],"state")!="success")return;
+        if(IdentityKey(Str(active[0],"login"))!=p.accountKey){
+            ClearProfile(p,ChangedAccount);return;
+        }
         var seen=new HashSet<string>{p.accountKey};
         foreach(var entry in entries){
             string login=Str(entry,"login");
@@ -400,12 +479,6 @@ internal static partial class Readers {
                Regex.IsMatch(login,@"\A[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\z")&&seen.Add(IdentityKey(login)))
                 p.otherAccounts.Add(MaskGithub(login));
         }
-    }
-    // A Google membership belongs to the exact account, not the Gemini CLI.
-    // Never infer an entitlement from masked email, quota amounts or model names.
-    internal static string GoogleMembership(Provider gemini,Provider ag){
-        if(gemini.id!=5||ag.id!=1||ag.stale||ag.pending||gemini.accountKey==""||gemini.accountKey!=ag.accountKey)return "";
-        return ag.plan=="Google AI Pro"||ag.plan=="Google AI Ultra"||ag.plan=="Google AI Plus"?ag.plan:"";
     }
     // Only account labels may cross the WebView boundary. Reject decorated or
     // multiline output instead of trying to find addresses in arbitrary text.
@@ -420,46 +493,9 @@ internal static partial class Readers {
         return match.Success?match.Groups[1].Value:"";
     }
     internal static string GoogleAccount(string output)=>AccountLabel(GoogleEmail(output));
-    internal static void GeminiAccounts(Provider p,string json){
-        var data=Parse(json);
-        SetEmail(p,Str(data,"active"));
-        var seen=new HashSet<string>{p.accountKey};
-        var counts=new Dictionary<string,int>();
-        if(p.account!="")counts[p.account]=1;
-        foreach(var value in Items(data,"old")){
-            string raw=value as string;
-            var label=AccountLabel(raw);
-            if(label==""||!seen.Add(IdentityKey(raw)))continue;
-            counts.TryGetValue(label,out int count);
-            counts[label]=count+1;
-            p.otherAccounts.Add(count==0?label:label+" ("+(count+1)+")");
-        }
-        p.note=p.account!=""?"未提供额度":
-            p.otherAccounts.Count>0?"仅历史账号":"未找到本机账号记录";
-    }
-    internal static Provider GeminiProvider(bool installed){
-        var p=new Provider(5,"Gemini","Gemini",installed,
-            installed?"未找到本机账号记录":"未安装","https://geminicli.com/docs/get-started/installation/");
-        try{
-            // This fixed local metadata file is distinct from OAuth credentials.
-            string home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string file=Path.Combine(home,".gemini","google_accounts.json");
-            LocalData.Validate(file);
-            if(!File.Exists(file))return p;
-            using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
-                LocalData.Validate(file);
-                using(var me=WindowsIdentity.GetCurrent())
-                    if(!me.User.Equals(stream.GetAccessControl().GetOwner(typeof(SecurityIdentifier))))throw new IOException();
-                if(stream.Length<2||stream.Length>65536)throw new InvalidDataException();
-                using(var reader=new StreamReader(stream,new UTF8Encoding(false,true)))
-                    GeminiAccounts(p,reader.ReadToEnd());
-            }
-        }catch{p.note="无法安全读取本机账号记录";}
-        return p;
-    }
     const string ChangedAccount="登录账号已变化，请刷新";
     static void ClearProfile(Provider p,string note){
-        p.rows.Clear();p.account="";p.accountKey="";p.plan="";p.note=note;
+        p.rows.Clear();p.balances.Clear();p.otherAccounts.Clear();p.account="";p.accountKey="";p.plan="";p.note=note;
         p.signedIn=note=="未登录"?(bool?)false:null;
     }
     static bool ClaudeProfile(Provider p,object data){
@@ -498,9 +534,10 @@ internal static partial class Readers {
         if((Get(data,"rate_limits_available")??Get(data,"rateLimitsAvailable")) as bool?==false){p.note=unavailable;return;}
         var limits=Get(data,"rate_limits")??Get(data,"rateLimits");
         foreach(string field in new[]{"five_hour","seven_day","seven_day_opus","seven_day_sonnet"}){
-            var window=Get(limits,field);
-            var consumed=Number(window,"utilization")??Number(window,"used_percentage");
-            var when=Date(Str(window,"resets_at"))??Epoch(window,"resets_at");
+            var camel=Regex.Replace(field,"_([a-z])",m=>m.Groups[1].Value.ToUpperInvariant());
+            var window=Get(limits,field)??Get(limits,camel);
+            var consumed=Number(window,"utilization")??Number(window,"used_percentage")??Number(window,"usedPercentage");
+            var when=Moment(window,"resets_at")??Moment(window,"resetsAt");
             string title=field.EndsWith("opus")?"Opus":field.EndsWith("sonnet")?"Sonnet":"Claude";
             Add(p,"claude-"+field,title,field=="five_hour"?"5 小时":"每周",100-consumed,when);
         }
@@ -595,7 +632,7 @@ internal static partial class Readers {
         string err=await errors;
         child.WaitForExit();
         if(child.ExitCode!=0||String.IsNullOrWhiteSpace(output)){
-            p.note=p.id==6&&err.Contains("can't show")?"未提供额度":Error(err+output);
+            p.note=p.id==6&&err.Contains("can't show")&&err.Contains("/usage")?"请在 Grok 中运行 /usage":Error(err+output);
             return null;
         }
         return output;
@@ -605,21 +642,25 @@ internal static partial class Readers {
     static readonly ConcurrentDictionary<string,DateTime> capabilities=new ConcurrentDictionary<string,DateTime>();
     static readonly ConcurrentDictionary<string,DateTime> accountCommands=new ConcurrentDictionary<string,DateTime>();
     static readonly ConcurrentDictionary<string,DateTime> agyAcp=new ConcurrentDictionary<string,DateTime>();
-    // One metadata initialization per verified login per run. Do not repeatedly
-    // create empty ACP sessions on refresh, even when a version has no tier.
+    // At most one delayed retry for a failed tier lookup.
     static readonly ConcurrentDictionary<string,string> agyPlans=new ConcurrentDictionary<string,string>();
-    internal static string AgyTier(object result){
-        var meta=Get(Get(result,"_meta"),"antigravity");
-        string label=Subscription(meta,"tier");
-        if(label!="")return label;
-        var tier=Get(meta,"tier");
-        switch(Str(tier,"id")){
+    static readonly ConcurrentDictionary<string,long> tierRetry=new ConcurrentDictionary<string,long>();
+    internal static bool NeedTier(string key,long now){
+        if(key==""||agyPlans.ContainsKey(key))return false;
+        if(tierRetry.TryAdd(key,now+1800))return true;
+        return tierRetry.TryGetValue(key,out var due)&&due<=now&&tierRetry.TryUpdate(key,long.MaxValue,due);
+    }
+    static string GoogleTier(object data,string key){
+        var tier=Get(data,key);
+        switch(tier as string??Str(tier,"id")){
             case "free-tier":return "Free";
             case "g1-pro-tier":return "Google AI Pro";
             case "g1-ultra-tier":return "Google AI Ultra";
         }
-        return "";
+        string label=Subscription(data,key);
+        return label==""?null:label;
     }
+    internal static string AgyTier(object result)=>GoogleTier(Get(Get(result,"_meta"),"antigravity"),"tier")??"";
     internal static async Task<string> TierExchange(TextReader input,TextWriter output,string folder){
         await output.WriteLineAsync(Json(new{jsonrpc="2.0",id=1,method="initialize",@params=new{
             protocolVersion=1,clientCapabilities=new{},clientInfo=new{name="Qrow",version=Updates.Display}}}));
@@ -821,9 +862,10 @@ internal static partial class Readers {
                 before=new Provider(p.id,p.name,p.via,p.detected);
                 await Identify(psi,before);
                 if(before.signedIn==false){ClearProfile(p,"未登录");return;}
+                p.signedIn=before.signedIn;
             }
             Task<string> tier=null;
-            if(p.id==1&&before.accountKey!=""&&agyPlans.TryAdd(before.accountKey,""))
+            if(p.id==1&&NeedTier(before.accountKey,Now))
                 tier=FetchAgyTier(psi);
             var child=Process.Start(psi);
             bool drain=false;
@@ -852,7 +894,8 @@ internal static partial class Readers {
                 if(before.accountKey!=""&&p.note!="未登录"&&p.note!=RateLimited)await Identify(psi,after);
                 ConfirmIdentity(p,before,after);
                 if(p.id==1&&p.accountKey!=""&&p.accountKey==before.accountKey&&p.accountKey==after.accountKey){
-                    if(label!="")agyPlans[p.accountKey]=label;
+                    if(p.plan!="")agyPlans[p.accountKey]=p.plan;
+                    else if(label!="")agyPlans[p.accountKey]=label;
                     if(p.plan==""&&agyPlans.TryGetValue(p.accountKey,out var cached))p.plan=cached;
                 }
                 if(p.note==RateLimited&&before.accountKey!="")p.accountKey=before.accountKey;
@@ -879,13 +922,22 @@ internal static partial class Readers {
         try{
             var seen=new HashSet<string>{p.accountKey,p.alternate?.accountKey??""};
             foreach(var path in SignIn.ExtraHomes(p.id)){
-                var extra=new Provider(p.id,p.name,p.name,true);
+                var extra=new Provider(p.id,p.name,p.name,true){profileHome=path};
                 await Read(extra,tool,args,parse,ConfigFolder(path));
-                if(extra.accountKey==""||seen.Add(extra.accountKey)){
-                    extra.OrderWindows();extra.updatedAt=Now;
-                    p.extraAccounts.Add(extra);
+                bool limited=extra.note==RateLimited;
+                if(extra.accountKey!=""&&!seen.Add(extra.accountKey)){
+                    // Keep a removable record for a duplicate login without duplicating its quota.
+                    var same=p.Accounts().FirstOrDefault(q=>q.accountKey==extra.accountKey);
+                    if(same!=null&&!same.HasValue()&&extra.HasValue()){
+                        same.rows=extra.rows.ToList();same.plan=extra.plan;same.note=extra.note;
+                        same.updatedAt=Now;
+                    }
+                    extra.rows.Clear();extra.balances.Clear();extra.accountKey="";
+                    extra.note="重复登录";
                 }
-                if(extra.note==RateLimited)break;
+                extra.OrderWindows();extra.updatedAt=Now;
+                p.extraAccounts.Add(extra);
+                if(limited)break;
             }
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
@@ -906,7 +958,8 @@ internal static partial class Readers {
             var other=new Provider(0,"Codex","默认目录",true);
             await Task.WhenAll(current,Read(other,d.Codex,args,OpenAI));
             other.OrderWindows();
-            if(other.account!=""||other.HasValue()||other.otherAccounts.Count>0)p.alternate=other;
+            if((other.accountKey==""||other.accountKey!=p.accountKey||!p.HasValue())&&
+                (other.account!=""||other.HasValue()||other.otherAccounts.Count>0))p.alternate=other;
         }else await current;
     }
     internal static int GoogleRetryDelay(string reason,long elapsed){
@@ -943,36 +996,48 @@ internal static partial class Readers {
         await Read(p,d.ClaudeCli,control,ClaudeUsage);
         await ReadExtras(p,d.ClaudeCli,control,ClaudeUsage);
     }
-    public static async Task<Provider[]> Collect(IProgress<Provider[]> progress=null,GoogleFlight flight=null) {
-        var d=new Detection();
-        var google=(flight??new GoogleFlight()).Start(()=>GoogleQuota(d),Now);
-        var all=new[]{
+    static Dictionary<int,Provider> Sources(Detection d){
+        // ID 5 is retired. IDs are stable across installs, never array positions.
+        return new[]{
             new Provider(0,"Codex","Codex",d.Codex!=null,d.Codex==null?"未安装额度查询组件":"","https://openai.com/codex/"),
             GoogleProvider(d),
             new Provider(2,"Claude","Claude",d.Claude||d.ClaudeCli!=null,d.ClaudeCli==null?"未安装额度查询组件":"","https://code.claude.com/docs/en/setup"),
             new Provider(3,"Copilot","GitHub",d.Gh!=null||d.Copilot,d.Gh==null?"未安装额度查询组件":"","https://cli.github.com/"),
             new Provider(4,"Cursor","Cursor",d.Cursor,d.Cursor?"暂不支持额度查询":"未安装","https://cursor.com/download"),
-            GeminiProvider(d.Gemini),
             new Provider(6,"Grok Build","Grok Build",d.Grok!=null||d.GrokBot,d.Grok==null?"未安装额度查询组件":"","https://docs.grok.com/build/agents-window/help/getting-started/install"),
             new Provider(7,"DeepSeek","API 余额",false,"未连接","https://platform.deepseek.com/"),
             Plan(8,"Kimi Code",d.KimiDesktop),
             Plan(9,"智谱 ZCode",d.ZCodeDesktop),
-            Plan(10,"MiniMax Code",d.MiniDesktop,d.Mmx!=null)};
+            Plan(10,"MiniMax Code",d.MiniDesktop,d.Mmx!=null)}.ToDictionary(p=>p.id);
+    }
+    internal static async Task<Provider> SingleAccountSource(int id){
+        var d=new Detection();
+        return await ReadSource(Sources(d)[id],d);
+    }
+    static async Task<Provider> ReadSource(Provider p,Detection d){
+        switch(p.id){
+            case 0:await ReadAllCodex(p,d);break;
+            case 2:await ReadClaude(p,d);break;
+            case 3:await Read(p,d.Gh,"api --hostname github.com /copilot_internal/user",Github);break;
+            case 6:await Read(p,d.Grok,"usage --json",GrokUsage);break;
+            case 7:await QueryDeepSeek(p);break;
+            case 8:case 9:case 10:await QueryPlan(p,d);break;
+            default:throw new ArgumentOutOfRangeException();
+        }
+        p=p.WithAvailableAccount();p.OrderWindows();p.updatedAt=Now;return p;
+    }
+    public static async Task<Provider[]> Collect(IProgress<Provider[]> progress=null,GoogleFlight flight=null) {
+        var d=new Detection();
+        var google=(flight??new GoogleFlight()).Start(()=>GoogleQuota(d),Now);
+        var all=Sources(d);
         // Expose only finished providers to the UI. Do not share rows still being mutated.
-        var preview=all.Select(p=>new Provider(p.id,p.name,p.via,p.detected,p.note==""?"正在查询…":p.note,p.action){pending=true}).ToArray();
-        var tasks=new Dictionary<int,Task>{
-            [7]=Task.Run(()=>QueryDeepSeek(all[7])),
-            [8]=Task.Run(()=>QueryPlan(all[8],d)),[9]=Task.Run(()=>QueryPlan(all[9],d)),[10]=Task.Run(()=>QueryPlan(all[10],d)),
-            [2]=Task.Run(()=>ReadClaude(all[2],d)),
-            [0]=Task.Run(()=>ReadAllCodex(all[0],d)),
-            [1]=google,
-            [3]=Task.Run(()=>Read(all[3],d.Gh,"api --hostname github.com /copilot_internal/user",Github)),
-            [6]=Task.Run(()=>Read(all[6],d.Grok,"usage --json",GrokUsage))
-        };
-        foreach(var p in all)if(!tasks.ContainsKey(p.id))preview[p.id]=p;
+        var preview=all.Values.Select(p=>new Provider(p.id,p.name,p.via,p.detected,p.note==""?"正在查询…":p.note,p.action){pending=true}).ToDictionary(p=>p.id);
+        var tasks=all.Values.Where(p=>p.id!=4).ToDictionary(p=>p.id,
+            p=>p.id==1?google:Task.Run(()=>ReadSource(p,d)));
+        foreach(var p in all.Values)if(!tasks.ContainsKey(p.id))preview[p.id]=p;
         if(d.Agy!=null){
             preview[1].starting=true;
-            progress?.Report(preview.ToArray());
+            progress?.Report(preview.OrderBy(k=>k.Key).Select(k=>k.Value).ToArray());
         }
         while(tasks.Count>0){
             await Task.WhenAny(tasks.Values);
@@ -980,15 +1045,14 @@ internal static partial class Readers {
             foreach(var id in tasks.Where(t=>t.Value.IsCompleted).Select(t=>t.Key).ToArray()){
                 var p=all[id];
                 try{
-                    if(id==1)all[id]=p=await google;
-                    else {await tasks[id];all[id]=p=p.WithAvailableAccount();p.OrderWindows();p.updatedAt=Now;}
+                    all[id]=p=await tasks[id];
                 }catch{p.rows.Clear();p.balances.Clear();p.note="查询失败";}
                 preview[id]=p;tasks.Remove(id);
                 changed|=p.HasValue();
             }
-            if(tasks.Count>0&&(changed||(tasks.Count==1&&tasks.ContainsKey(1))))progress?.Report(preview.ToArray());
+            if(tasks.Count>0&&(changed||(tasks.Count==1&&tasks.ContainsKey(1))))progress?.Report(preview.OrderBy(k=>k.Key).Select(k=>k.Value).ToArray());
         }
-        return all;
+        return all.OrderBy(k=>k.Key).Select(k=>k.Value).ToArray();
     }
 }
 }

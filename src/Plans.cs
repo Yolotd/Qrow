@@ -43,14 +43,27 @@ internal static partial class Readers {
            (Number(Get(data,"base_resp"),"status_code")??0)!=0){
             p.note="套餐服务未返回有效授权或额度";return;
         }
+        // Only explicitly labelled account fields from this authorized response.
+        var body=Get(data,"data");
+        var emails=new[]{data,body,Get(body,"quota")}.SelectMany(part=>
+            new[]{Str(Get(part,"user"),"email"),Str(Get(part,"account"),"email")})
+            .Where(x=>AccountLabel(x)!="").Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if(emails.Length>1){ClearProfile(p,ChangedAccount);return;}
+        if(emails.Length==1)SetEmail(p,emails[0]);
         if(p.id==7){
             foreach(var info in Items(data,"balance_infos")){
                 string currency=Str(info,"currency");
                 if(currency!="CNY"&&currency!="USD"||p.balances.Any(b=>b.currency==currency))continue;
-                if(!decimal.TryParse(Str(info,"total_balance"),NumberStyles.AllowLeadingSign|NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var amount))continue;
-                p.balances.Add(new Balance{currency=currency,amount=amount.ToString("0.00##########################",CultureInfo.InvariantCulture)});
+                // /user/balance returns exact decimal strings. Do not add the
+                // granted/topped-up components again or round through a double.
+                string amount=Str(info,"total_balance");
+                if(!System.Text.RegularExpressions.Regex.IsMatch(amount,@"\A-?[0-9]{1,24}(?:\.[0-9]{1,32})?\z"))continue;
+                int point=amount.IndexOf('.');
+                if(point<0)amount+=".00";
+                else if(point==amount.Length-2)amount+="0";
+                p.balances.Add(new Balance{currency=currency,amount=amount});
             }
-            p.note=p.balances.Count==0?"未返回有效 API 余额":"";
+            p.note=p.balances.Count==0?"未返回有效 API 余额":Get(data,"is_available") as bool?==false?"余额不足":"";
             return;
         }
         if(p.id==8)Kimi(p,json);else if(p.id==9)Glm(p,json);else if(p.id==10)MiniMax(p,json);
@@ -70,7 +83,7 @@ internal static partial class Readers {
     sealed class PlanAccount {
         internal PlanRoute route;
         internal int slot;
-        internal string key,problem="",identity;
+        internal string key,problem="",identity,tag="";
     }
     // HMAC identifiers never leave this process. API credentials are case-sensitive.
     static string PlanIdentity(PlanRoute route,string key){
@@ -91,7 +104,8 @@ internal static partial class Readers {
             for(int slot=0;slot<LocalData.PlanSlots;slot++){
                 var a=new PlanAccount{route=route,slot=slot};
                 try{
-                    a.key=LocalData.ReadPlanKey(folder,LocalData.PlanVariable(route.Variable,slot));
+                    a.key=LocalData.ReadPlanKey(folder,LocalData.PlanVariable(route.Variable,slot),out var tag);
+                    a.tag=tag;
                     if(a.key==null)continue;
                     if(a.key.Length<8||a.key.Length>4096||a.key.Any(c=>c<33||c>126))throw new InvalidDataException();
                     a.identity=PlanIdentity(route,a.key);
@@ -109,25 +123,29 @@ internal static partial class Readers {
             try{return await request(a.route,a.key);}
             catch{return new Provider(p.id,p.name,a.route.Label,true,QueryFailure);}
         }));
-        bool multiple=accounts.Any(a=>a.slot!=0);
+        // Slot zero belongs to its own region. A second region's primary is
+        // a separate account, never another window of the first subscription.
+        var primary=accounts.FirstOrDefault(a=>a.slot==0);
         for(int i=0;i<accounts.Count;i++){
             var a=accounts[i];var result=results[i];
-            var dest=a.slot==0?p:new Provider(p.id,p.name,a.route.Label,true);
-            dest.account=a.slot==0?(multiple?"主账号":""):a.route.Label+" · "+LocalData.PlanLabel(a.slot);
+            var dest=a==primary?p:new Provider(p.id,p.name,a.route.Label,true);
+            dest.action=a.route.Console;
+            dest.account=a.slot==0&&accounts.Count==1?"":a.route.Label+" · "+LocalData.PlanLabel(a.slot);
+            if(result.account!="")dest.account=dest.account==""?result.account:dest.account+" · "+result.account;
             dest.accountKey+=(a.identity??"invalid-"+a.route.Variable);
+            dest.displayKey+=a.tag;
             if(p.id==7){
                 dest.balances=result.balances;dest.note=result.note;dest.plan=result.plan;
             }else{
                 MergeRegion(dest,result,a.route);
-                dest.via=String.Join(" / ",dest.regions.Select(r=>r.label));
-                dest.note=String.Join(" · ",dest.regions.Where(r=>!r.connected).Select(r=>r.label+" "+r.note));
+                dest.via=a.route.Label;dest.plan=result.plan;dest.note=result.note;
             }
-            if(a.slot!=0){
+            if(a!=primary){
                 dest.OrderWindows();dest.updatedAt=Now;
                 p.extraAccounts.Add(dest);
             }
         }
-        return accounts.Any(a=>a.slot==0);
+        return primary!=null;
     }
     static async Task<Provider> QueryRegion(PlanRoute route,string key) {
         if(String.IsNullOrEmpty(key))return null;
@@ -173,22 +191,44 @@ internal static partial class Readers {
         var remain=Number(q,"remaining")??cap-Number(q,used);
         return remain>=0&&remain<=cap?100*remain/cap:null;
     }
+    static long? KimiReset(object pool)=>Moment(pool,"resetAt")??Moment(pool,"resetTime")??
+        Moment(pool,"reset_at")??Moment(pool,"reset_time");
     public static void Kimi(Provider p,string json) {
-        object data=Parse(json);var main=Get(data,"usage");
+        object data=Parse(json);
+        var envelope=Get(data,"data");
+        // The coding API has both a legacy count response and a ratio
+        // response (MoonshotAI/kimi-code#3908). Keep one row per window.
+        if(Get(envelope,"quota")!=null){
+            if(Str(envelope,"kind")!=""&&Str(envelope,"kind")!="ok")return;
+            data=Get(envelope,"quota");
+        }
+        var main=Get(data,"usage");
         p.plan=Subscription(data,"planName","plan_name","plan","membership");
+        if(p.plan==""){
+            // Do not map ambiguous legacy BASIC/TRIAL levels to paid products.
+            switch(Str(Get(Get(data,"user"),"membership"),"level")){
+                case "LEVEL_FREE":p.plan="Free";break;
+                case "LEVEL_MODERATO":case "LEVEL_STANDARD":p.plan="Moderato";break;
+                case "LEVEL_INTERMEDIATE":p.plan="Allegretto";break;
+                case "LEVEL_ADVANCED":p.plan="Allegro";break;
+                case "LEVEL_PREMIUM":p.plan="Vivace";break;
+            }
+        }
         object pools=Get(data,"usages");
         foreach(string key in new[]{"limit_7d","limit_5h","limit_month_total"}){
-            var pool=Get(pools,key);var ratio=Number(pool,"used_ratio");
+            string camel=key=="limit_7d"?"limit7d":key=="limit_5h"?"limit5h":"limitMonthTotal";
+            var pool=Get(pools,key)??Get(pools,camel);
+            var ratio=Number(pool,"used_ratio")??Number(pool,"usedRatio");
             if(!(ratio>=0&&ratio<=1))continue;
-            Add(p,key=="limit_7d"?"kimi-week":"kimi-"+key,"Kimi",key=="limit_7d"?"每周":key=="limit_5h"?"5 小时":"每月",100*(1-ratio),Date(Str(pool,"reset_time")));
+            Add(p,key=="limit_7d"?"kimi-week":"kimi-"+key,"Kimi",key=="limit_7d"?"每周":key=="limit_5h"?"5 小时":"每月",100*(1-ratio),KimiReset(pool));
         }
-        Add(p,"kimi-week","Kimi","每周",LeftOf(main,"limit","used"),Date(Str(main,"resetTime")));
+        Add(p,"kimi-week","Kimi","每周",LeftOf(main,"limit","used"),KimiReset(main));
         foreach(var w in Items(data,"limits")){
             object window=Get(w,"window"),q=Get(w,"detail");
             var dur=Number(window,"duration");
             string unit=Str(window,"timeUnit");
             string label=unit=="TIME_UNIT_MINUTE"&&dur==300||unit=="TIME_UNIT_HOUR"&&dur==5?"5 小时":"滚动";
-            Add(p,label=="5 小时"?"kimi-limit_5h":"kimi-"+WindowId(unit,dur),"Kimi",label,LeftOf(q,"limit","used"),Date(Str(q,"resetTime")));
+            Add(p,label=="5 小时"?"kimi-limit_5h":"kimi-"+WindowId(unit,dur),"Kimi",label,LeftOf(q,"limit","used"),KimiReset(q));
         }
     }
     // Keep a pin on its original model and period even if the server reorders windows.
@@ -204,20 +244,26 @@ internal static partial class Readers {
         foreach(var w in Items(data,"limits")){
             string type=Str(w,"type");
             if(type!="TOKENS_LIMIT"&&type!="CREDIT_LIMIT"&&type!="TIME_LIMIT")continue;
-            var percent=Number(w,"percentage");if(!(percent>=0&&percent<=100))continue;
+            var percent=Number(w,"percentage");
+            if(percent<0||percent>100)continue;
             var remaining=LeftOf(w,"usage","currentValue")??100-percent;
             var unit=Number(w,"unit");var count=Number(w,"number");
-            string period=unit==3&&(count==5||count==null)?"5 小时":unit==6&&(count==1||count==null)?"每周":"当前周期";
+            string period=type=="TIME_LIMIT"&&unit==5&&count==1?"每月":
+                unit==3&&(count==5||count==null)?"5 小时":
+                unit==6&&(count==1||count==null)||unit==1&&count==7?"每周":"当前周期";
             Add(p,"glm-"+WindowId(type+"-"+period+(period=="当前周期"?unit?.ToString(CultureInfo.InvariantCulture):""),period=="当前周期"?count:null),type=="TIME_LIMIT"?"MCP":"Coding Plan",period,remaining,Millis(w,"nextResetTime"));
         }
     }
     public static void MiniMax(Provider p,string json) {
         var data=Parse(json);
+        if((Number(Get(data,"base_resp"),"status_code")??0)!=0){p.note="未提供额度";return;}
         p.plan=Subscription(data,"plan_name","planName","plan");
-        foreach(var m in Items(data,"model_remains")){
+        foreach(var m in Items(data,"model_remains").OrderBy(m=>Str(m,"model_name")=="general"?0:1)){
             string model=Str(m,"model_name");
             string id=WindowId(model);
-            if(model.Length>22||model.Length==0)model="Token Plan";
+            if(model=="general")model="通用";
+            else if(model=="video")model="视频";
+            else if(model.Length>22||model.Length==0||model.Any(char.IsControl))model="Token Plan";
             string label=Millis(m,"end_time")-Millis(m,"start_time")==18000?"5 小时":"当前周期";
             // usage_count changed direction across API versions; never infer it from its name.
             if(Number(m,"current_interval_status")!=3)

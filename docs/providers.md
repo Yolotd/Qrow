@@ -7,14 +7,16 @@
 调研过 [Magpie 的多账号设计](https://github.com/yetone/magpie/blob/main/internal/provider/logins.go) 和[命令行列表](https://github.com/yetone/magpie/blob/main/internal/cli/accounts_cli.go)。Magpie 能记录曾经登录的账号。Qrow 使用官方当前会话信息，不导入 Magpie 的登录记录，不依赖它的进程，也没有复制它的源代码。
 
 - [Codex App Server](https://learn.chatgpt.com/docs/app-server) 通过 `account/read` 核对登录和套餐，`account/rateLimits/read` 查询额度，优先使用 `rateLimitsByLimitId.codex`。缺少用量字段、账号发生变化或套餐冲突时不显示未经核实的百分比。仅在识别到主额度时显示其余分组。额外尝试本机接口定义中的 `accountSession/list`，旧版不支持时仅显示当前账号。未激活会话没有独立额度查询参数，不代用户切换。使用自定义本机 `CODEX_HOME` 时优先查询该目录，默认目录独立展示，其他 Windows 用户的目录不参与扫描。
-- [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 通过 `agy usage --json` 获取模型组及窗口。仅处理成功、零轮次的 usage 数据。通过 `agy login --status` 在查询前后核对账号。套餐名参考 [agy-cli 的 ACP 字段说明](https://github.com/magpie-community/plugins/blob/main/packages/agy-cli/usage.mjs#L450)，在支持 ACP 时初始化空会话，读取 `_meta.antigravity.tier`。不发送提示词。每次启动同一账号最多尝试一次，官方客户端可能保留空会话记录。
+- [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 通过 `agy usage --json` 获取模型组及窗口。仅处理成功、零轮次的 usage 数据。通过 `agy login --status` 在查询前后核对账号。套餐名参考 [agy-cli 的 ACP 字段说明](https://github.com/magpie-community/plugins/blob/main/packages/agy-cli/usage.mjs#L450)，在支持 ACP 时初始化空会话，读取 `_meta.antigravity.tier`。不发送提示词。每次启动同一账号首次失败后，至少 30 分钟后最多再试一次，官方客户端可能保留空会话记录。
 - [GitHub CLI](https://cli.github.com/) 使用已登录的 github.com 账号分别查询 Copilot 的高级请求、对话与补全额度。企业权限、计费变更或额度上限缺失会使比例不可用。Microsoft Copilot 不等同 GitHub Copilot。
-- [Claude Code](https://code.claude.com/docs/en/statusline) 尝试实验性的 `get_usage` 控制请求，识别 5 小时、每周和模型窗口。若返回 `rate_limits_available=false`，显示原因。保持原有状态栏配置。商店版 Claude 只做安装检测。Cursor 需专门的订阅授权，当前不从编辑器提取会话。[Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs) 在命令可用时执行 `grok usage --json`，兼容已知的新旧计费字段。仅返回交互查询提示时不继续操作。Gemini CLI 与 Antigravity 不合并。DeepSeek 的[余额接口](https://api-docs.deepseek.com/api/get-user-balance/)按币种计价，不作为时间窗口。
+- [Claude Code](https://code.claude.com/docs/en/statusline) 尝试实验性的 `get_usage` 控制请求，识别 5 小时、每周和模型窗口。若返回 `rate_limits_available=false`，显示原因。保持原有状态栏配置。商店版 Claude 只做安装检测。Cursor 需专门的订阅授权，当前不从编辑器提取会话。[Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs) 在命令可用时执行 `grok usage --json`，兼容已知的新旧计费字段。仅返回交互查询提示时不继续操作。Google 只查询 Antigravity。DeepSeek 的[余额接口](https://api-docs.deepseek.com/api/get-user-balance/)按币种计价，不作为时间窗口。
 - 登录失效、接口不支持或超时会在「我的 AI」显示原因。界面自动显示 5 小时额度，其次每周，再回退到其他可用周期。有多个 5 小时窗口时优先 Gemini，否则按提供方顺序。多平台不会把不同来源的余额相加。
 
 ## DeepSeek 余额
 
-「我的 AI」中打开 DeepSeek，选择「本机授权」。程序仅向 `https://api.deepseek.com/user/balance` 发起 GET 请求，读取返回的 `balance_infos[].total_balance`。CNY 和 USD 分开显示，不换算汇率或百分比。缺少授权、查询失败或无法识别的币种不补零。请勿在聊天、问题报告或截图中提供 API 密钥。API 密钥可能具备其他付费调用权限，应用仅使用余额查询。该路径已用合成数据测试。
+「我的 AI」中打开 DeepSeek，选择「本机授权」。程序仅向 `https://api.deepseek.com/user/balance` 发起 GET 请求，读取返回的 `balance_infos[].total_balance`。CNY 和 USD 分开显示，不换算汇率或百分比。缺少授权、查询失败或无法识别的币种不补零。请勿在聊天、问题报告或截图中提供 API 密钥。API 密钥可能具备其他付费调用权限，应用仅使用余额查询。该路径覆盖真实余额查询及合成数据测试。
+
+更多响应格式参考 [Kimi 公开样例](https://github.com/MoonshotAI/kimi-code/issues/3908)、[智谱查询脚本](https://github.com/zai-org/zai-coding-plugins/blob/main/plugins/glm-plan-usage/skills/usage-query-skill/scripts/query-usage.mjs)、[MiniMax CLI 问题记录](https://github.com/MiniMax-AI/cli/issues/173)、[OpenClaw 的 MiniMax 字段讨论](https://github.com/openclaw/openclaw/issues/81156)、[UsageOwl](https://github.com/usageowl/usageowl/blob/main/docs/PROVIDERS.md)、[Pane](https://github.com/ItsJazii/pane/blob/main/docs/providers.md) 和 [OpenUsageCN](https://github.com/cogine-ai/OpenUsageCN/blob/main/docs/providers/zai.md)。这些资料用于核对字段和测试边界，未打包外部项目的代码或登录资料。
 
 ## 国内与海外套餐
 

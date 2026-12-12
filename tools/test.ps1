@@ -64,10 +64,10 @@ function Invoke-QuotaSelfTest([string]$FileName){
 Invoke-QuotaSelfTest 'Qrow-Setup.exe'
 Write-Output 'Install, update, uninstall, unrelated-file preservation and ZIP checks passed.'
 if($Live){
-    if(Test-Path -LiteralPath build/providers/agy.exe){
-        New-Item -ItemType Directory -Force -Path (Join-Path $testDir 'providers') | Out-Null
-        Copy-Item -LiteralPath build/providers/agy.exe -Destination (Join-Path $testDir 'providers') -Force
-    }
+    # A developer-only copy of a CLI must never make release checks pass.
+    $testDir=Join-Path $PWD ('build/checks/live-'+[guid]::NewGuid().ToString('N'))
+    Expand-Archive dist/Qrow-win-x64.zip -DestinationPath $testDir
+    if(Test-Path -LiteralPath (Join-Path $testDir 'providers/agy.exe')){throw 'Unexpected bundled CLI'}
     Copy-Item build/QuotaDiagnostics.exe $testDir -Force
     Invoke-QuotaSelfTest 'QuotaDiagnostics.exe'
     Get-Content (Join-Path $testDir 'check.txt')

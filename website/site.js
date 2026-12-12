@@ -4,7 +4,7 @@ const services = [
  ['Antigravity','antigravity-color','Gemini',[['5 小时',88,'2 小时 18 分钟'],['每周',64,'2 天 6 小时'],['5 小时',52,'46 分钟','Claude 与 GPT']]],
  ['Claude','claude-color','Max',[['5 小时',16,'32 分钟'],['每周',43,'1 天 5 小时']]],
  ['DeepSeek','deepseek-color','余额',[]],
- ['GitHub Copilot','githubcopilot'],['Grok Build','grok'],['Kimi Code','kimi-color'],['智谱 ZCode','zhipu-color'],['MiniMax Code','minimax-color'],['Cursor','cursor'],['Gemini CLI','gemini-color']
+ ['GitHub Copilot','githubcopilot'],['Grok Build','grok'],['Kimi Code','kimi-color'],['智谱 ZCode','zhipu-color'],['MiniMax Code','minimax-color'],['Cursor','cursor']
 ]
 const get = q=>document.querySelector(q)
 const el = id => document.getElementById(id)
@@ -151,8 +151,7 @@ const notes=[
  '在「我的 AI」选择 Kimi Code，打开本机授权，按订阅地区配置查询密钥。',
  '在「我的 AI」中选择智谱，按套餐所属地区授权 BigModel 或 Z.ai。',
  '在「我的 AI」选择 MiniMax，按订阅地区授权套餐查询。',
- 'Qrow 可以检测 Cursor 是否安装，暂时无法获取订阅额度。',
- 'Qrow 可以识别 Gemini CLI 本机账号。Antigravity 内的 Gemini 额度另行显示。'
+ 'Qrow 可以检测 Cursor 是否安装，暂时无法获取订阅额度。'
 ]
 const guide=el('guide')
 let anchor=null,motion

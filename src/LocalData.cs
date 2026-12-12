@@ -69,6 +69,24 @@ internal static class LocalData {
         Validate(target);
         return File.Exists(Path.Combine(target,"Qrow.exe"))?target:null;
     }
+    internal static byte[] IdentitySalt(string folder){
+        const string name="account-salt";
+        var file=Path.Combine(folder,name+".dat");
+        Validate(file);
+        if(!File.Exists(file))Write(folder,name,Guid.NewGuid().ToString("N"),true);
+        if(new FileInfo(file).Length>4096)throw new InvalidDataException();
+        return Guid.ParseExact(Decode(name,File.ReadAllBytes(file)),"N").ToByteArray();
+    }
+    internal static void SaveChoice(string folder,int id,string value){
+        Write(folder,"display-"+id,value);
+    }
+    internal static string LoadChoice(string folder,int id){
+        string name="display-"+id,file=Path.Combine(folder,name+".dat");
+        Validate(file);
+        if(!File.Exists(file))return "";
+        if(new FileInfo(file).Length>4096)throw new InvalidDataException();
+        return Decode(name,File.ReadAllBytes(file));
+    }
     static void Write(string folder,string name,string value,bool createOnly=false){
         Prepare(folder);
         var file=Path.Combine(folder,name+".dat");
@@ -106,13 +124,18 @@ internal static class LocalData {
         var path=Path.Combine(folder,PlanVariable(variable,slot)+".dat");
         Validate(path);return File.Exists(path);
     }
-    internal static string ReadPlanKey(string folder,string name){
+    internal static string ReadPlanKey(string folder,string name)=>ReadPlanKey(folder,name,out _);
+    internal static string ReadPlanKey(string folder,string name,out string tag){
+        tag="";
         CheckName(name);
         var file=Path.Combine(folder,name+".dat");
         Validate(file);
         if(!File.Exists(file))return null;
         if(new FileInfo(file).Length>16384)throw new InvalidDataException();
-        return Decode(name,File.ReadAllBytes(file));
+        var bytes=File.ReadAllBytes(file);
+        var key=Decode(name,bytes);
+        using(var hash=SHA256.Create())tag=Convert.ToBase64String(hash.ComputeHash(bytes));
+        return key;
     }
     static readonly object keyGate=new object();
     internal static void SetPlanKey(string folder,string name,string value,bool adding=false){
