@@ -387,6 +387,8 @@ internal sealed partial class Popup:Form {
         // than DWM. A separate, constant-size child owns the bottom controls.
         viewport.BackColor=web.BackColor=dock.BackColor=BackColor;
         web.DefaultBackgroundColor=dock.DefaultBackgroundColor=Color.Transparent;
+        viewport.TabIndex=web.TabIndex=0;dock.TabIndex=1;
+        web.TabStop=dock.TabStop=true;
         viewport.Controls.Add(web);Controls.Add(viewport);
         dock.Visible=false;Controls.Add(dock);
         ClientSizeChanged+=(s,e)=>AlignSurface();
@@ -498,9 +500,11 @@ internal sealed partial class Popup:Form {
         if(closing)return;
         if(action=="ready"){dockReady=true;AlignSurface();if(ready)Sync();return;}
         if(!dockReady||!docked||!Visible||action==null||action.Length>20)return;
-        if(action=="home"||action=="more"||action=="escape"||action=="all"||action=="refresh"||
+        if(action=="home"||action=="more"||action=="closeMore"||action=="escape"||action=="all"||action=="refresh"||
             int.TryParse(action,out var id)&&items.Any(p=>p.id==id)){
-            web.Focus();Send(new{kind="dockAction",action});
+            // Arrow navigation stays in the visible tab group.
+            if(action=="home"||action=="more"||action=="escape"||action=="all")web.Focus();
+            Send(new{kind="dockAction",action});
         }
     }
     void Option(string msg,bool save){
@@ -612,6 +616,12 @@ internal sealed partial class Popup:Form {
         }
         if(closing||msg==null||msg.Length>160)return;
         switch(msg){
+            case "focusMore":
+                if(dockReady&&docked&&Visible){
+                    dock.Focus();
+                    dock.CoreWebView2.PostWebMessageAsString("focusMore");
+                }
+                break;
             case "ready":
                 ready=true;Host.Log("readyMs="+uptime.ElapsedMilliseconds);
                 glassEnabled=Backdrop.Apply(this,dark,true);Sync();

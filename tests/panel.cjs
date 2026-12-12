@@ -476,6 +476,41 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  const oldAccount={...items[0],account:'B',entry:'secondary',stale:true,updatedAt:payload.time-1800,note:'请求过于频繁，请稍后刷新'}
  const multi=many.map(q=>q.id===1?{...q,stale:true,updatedAt:payload.time-7200,rows:Array.from({length:10},(_,i)=>sample('slot'+i,'Model '+i,'每周',i+20))}:q.id===7?{...q,stale:true}:q)
  const popup=page.locator('.platformPopup')
+ async function checkPlaceholder(selector){
+   const row=page.locator('.quota-shell > '+selector)
+   assert.ok(await row.evaluate(e=>e.inert&&e.getAttribute('aria-hidden')==='true'&&e.offsetHeight>0))
+   assert.equal(await row.getByRole('button').count(),0)
+   assert.equal(await row.getByRole('radio').count(),0)
+   await page.locator('header button').first().focus()
+   for(let i=0;i<24;i++){
+     await page.keyboard.press('Tab')
+     const tag=await page.evaluate(()=>document.activeElement.closest('nav,footer')?.tagName||document.activeElement.tagName)
+     assert.ok(tag!=='NAV'&&tag!=='FOOTER','Tab reached a clipped '+tag)
+     if(tag==='BODY')return
+   }
+   assert.fail('Tab did not exit the main document')
+ }
+ await inject({kind:'hide'})
+ await page.setViewportSize({width:336,height:670})
+ const paired={...payload,items:many,surfaceLimit:670,dockReady:true}
+ await inject(paired);await inject({kind:'open'})
+ await checkPlaceholder('footer')
+ await inject({kind:'open',id:0});await checkPlaceholder('nav')
+ await inject({kind:'dockAction',action:'more'})
+ await popup.locator('.pop button:focus').waitFor()
+ assert.equal(await popup.getByRole('button').count(),many.length)
+ await page.keyboard.press('Escape');await popup.waitFor({state:'hidden'})
+ await sent('focusMore')
+ await inject({...paired,items:[many[0]]});await checkPlaceholder('footer')
+ await inject({...paired,dockReady:false})
+ const more=page.getByRole('button',{name:'更多平台'})
+ await more.press('Enter');await popup.locator('.pop button:focus').waitFor()
+ await page.keyboard.press('Escape');await popup.waitFor({state:'hidden'})
+ assert.ok(await more.evaluate(b=>document.activeElement===b))
+ await page.getByRole('button',{name:'返回总览'}).press('Enter')
+ await page.locator('footer').getByRole('button',{name:/我的 AI/}).press('Enter')
+ await page.locator('.other').waitFor()
+ console.log('Visible-only keyboard and accessibility controls, menu focus and single-view fallback PASS')
  async function menuBounds(){
    await page.waitForTimeout(620)
    const bounds=await page.evaluate(()=>{

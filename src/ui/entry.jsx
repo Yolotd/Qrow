@@ -54,7 +54,7 @@ function Action({children,className='',...props}){
  return <button className={'action '+className} {...props}>{!props.disabled&&<ButtonGlass/>}{children}</button>
 }
 const Choices=({label,options,value,change,cl=''})=><GlassTabs aria-label={t(label)} size="sm" className={'controls '+cl} value={String(value)} onValueChange={v=>change(Number(v))} options={options.map((label,i)=>({value:String(i),label:t(label)}))}/>
-const Tool=({icon,name,act,cl='',action,disabled})=><Action data-act={action} className={'tool '+cl} disabled={disabled} aria-label={t(name)} title={t(name)} onClick={act}><Icon n={icon}/></Action>
+const Tool=({icon,name,act,cl='',action,...props})=><Action data-act={action} className={'tool '+cl} {...props} aria-label={t(name)} title={t(name)} onClick={act}><Icon n={icon}/></Action>
 
 const glass={tint:.35,blur:19,optics:{saturation:1.13,dark:{tintColor:'#101b34',tint:.54}}}
 const widthValues=[0,410,336,260]
@@ -97,7 +97,10 @@ function Summary({p,used,now,view}){
   {p.stale&&<ReadingState p={p}/>}
  </button>
 }
-function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu,docked=false}){
+// The main view still needs the bottom row's geometry for sizing and the
+// portal anchor. Only its visible counterpart should expose controls.
+const layoutOnly={inert:true,'aria-hidden':true}
+function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu,docked=false,placeholder=false}){
  const [width,setWidth]=useState(innerWidth)
  const [listHeight,setListHeight]=useState(335)
  const [menuGap,setMenuGap]=useState(33)
@@ -128,20 +131,26 @@ function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu,docked=fa
   }
   return()=>{observer.disconnect();window.removeEventListener('resize',resize)}
  },[menu,tabCount,visible.length])
- return <nav ref={nav} aria-label={t('切换平台')}>
+ function changeMenu(value,{reason}){
+  if(value)measureMenu()
+  setMenu(value)
+  if(placeholder&&!value&&reason==='escape-key')send('focusMore')
+ }
+ return <nav ref={nav} {...(placeholder&&layoutOnly)} aria-label={t('切换平台')}>
   <Tool icon="back" name="返回总览" action="home" act={back}/>
   <GlassTabs staticHighlight aria-label={t('平台')} className="platformTabs" size="sm" value={String(p.id)} onValueChange={v=>turn(Number(v))}
    options={top.map(q=>({value:String(q.id),'aria-label':t(q.name),label:<span className="provider" title={t(q.name)}>
     <Logo id={q.id}/><span className="tabName" data-name={shortNames[q.id]}/>
     {!q.unavailable&&primary(q)?<Rail r={primary(q)} {...{used,now}}/>:<span className="balanceSpacer"/>}
    </span>}))}/>
-  {visible.length>tabCount&&(docked?<Tool icon="more" cl="moreBtn" name="更多平台" action="more" act={()=>send('more')}/>:<Popover open={menu} onOpenChange={v=>{if(v)measureMenu();setMenu(v)}}>
+  {visible.length>tabCount&&(docked?<Tool icon="more" cl="moreBtn" name="更多平台" action="more" aria-haspopup="dialog" aria-expanded={!!menu} act={()=>send(menu?'closeMore':'more')}/>:<Popover open={menu} onOpenChange={changeMenu}>
    <PopoverTrigger className="tool moreBtn action" aria-label={t('更多平台')}><ButtonGlass/><Icon n="more"/></PopoverTrigger>
-   <PopoverContent side="top" align="end" sideOffset={menuGap} collisionPadding={8} style={{'--list-height':listHeight+'px'}} className={'platformPopup'+(motion?'':' still')}>
+   <PopoverContent container={document.body} initialFocus=".pop button" finalFocus={placeholder?'none':'trigger'}
+    side="top" align="end" sideOffset={menuGap} collisionPadding={8} style={{'--list-height':listHeight+'px'}} className={'platformPopup'+(motion?'':' still')}>
     <PopoverTitle>{t('全部平台')}<span>{t(used?'已用':'剩余')}</span></PopoverTitle>
     <div className="pop scroll">{visible.map(q=>{
      const quota=!q.unavailable&&primary(q),value=quota&&amount(quota,used,now)
-     return <Action key={q.id} onClick={()=>turn(q.id)} title={q.stale?t(previous(q)):undefined}><Logo id={q.id}/>{t(q.name)}
+     return <Action key={q.id} onClick={()=>{turn(q.id);if(placeholder)send('focusMore')}} title={q.stale?t(previous(q)):undefined}><Logo id={q.id}/>{t(q.name)}
       {q.stale&&!q.unavailable&&<em className="oldReading" aria-label={t(previous(q))}>≈</em>}
       {q.unavailable?<span>—</span>:quota?<><span>{t(quota.period)}</span><b>{value==null?'—':percent(value)+'%'}</b></>:<Balances p={q}/>}
      </Action>
@@ -225,7 +234,7 @@ function Alternate({p,used,now,title='默认目录'}){
   <QuotaGroups {...{p,used,now}}/><OtherAccounts p={p}/>
  </section>
 }
-function Details({p,visible,used,now,toolbar,reload,status,go,turn,menu,setMenu,motion,positions}){
+function Details({p,visible,used,now,toolbar,reload,status,go,turn,menu,setMenu,motion,positions,placeholder}){
  const multiple=visible.length>1
  const scroller=useRef(null)
  useLayoutEffect(()=>{
@@ -245,7 +254,7 @@ function Details({p,visible,used,now,toolbar,reload,status,go,turn,menu,setMenu,
     {p.extraAccounts?.map((q,i)=><Alternate key={i} title={'账号 '+(i+2)} p={q} used={used} now={now}/>)}
    </div>
   </div>
-  {multiple?<PlatformNav {...{p,visible,used,now,motion,turn,menu,setMenu}} back={()=>go('home')}/>:<footer><Action data-act="home" onClick={()=>go('home')}><Icon n="back"/>{t('返回总览')}</Action></footer>}
+  {multiple?<PlatformNav {...{p,visible,used,now,motion,turn,menu,setMenu,placeholder}} back={()=>go('home')}/>:<footer {...(placeholder&&layoutOnly)}><Action data-act="home" onClick={()=>go('home')}><Icon n="back"/>{t('返回总览')}</Action></footer>}
  </>
 }
 
@@ -280,7 +289,10 @@ function Transparency({value,enabled,save}){
 function Dock(){
  const [model,setModel]=useState(null)
  useLayoutEffect(()=>{
-  const receive=e=>setModel(JSON.parse(e.data))
+  const receive=e=>{
+   if(e.data==='focusMore')document.querySelector('.moreBtn')?.focus({preventScroll:true})
+   else setModel(JSON.parse(e.data))
+  }
   const keys=e=>{if(e.key==='Escape'&&!e.repeat)send('escape')}
   host.addEventListener('message',receive)
   window.addEventListener('keydown',keys)
@@ -298,7 +310,7 @@ function Dock(){
  return <div className={'stage native dockSurface'+(motion?'':' still')} data-surface="轻透" style={{'--transparency':tint}}>
   <div className="frame"><div className={'quota-shell shell '+(page==='home'?'main':'details')}>
    {page==='home'?<footer><Action data-act="all" className="manage" onClick={()=>send('all')}>{t('我的 AI')} <span>{visible.length}/{total}</span><Icon n="next"/></Action><small>{t(status)}</small><Tool icon="refresh" action="refresh" name={refreshStatus||'刷新额度'} cl={busy?'spin':''} disabled={!!refreshStatus} act={()=>send('refresh')}/></footer>:
-    p&&visible.length>1?<PlatformNav docked {...{p,visible,used,now,motion}} back={()=>send('home')} turn={id=>send(String(id))}/>:
+    p&&visible.length>1?<PlatformNav docked menu={model.menu} {...{p,visible,used,now,motion}} back={()=>send('home')} turn={id=>send(String(id))}/>:
     <footer><Action data-act="home" onClick={()=>send('home')}><Icon n="back"/>{t('返回总览')}</Action></footer>}
   </div></div>
  </div>
@@ -376,12 +388,13 @@ function App(){
    if(action==='refresh')refresh()
   }else if(page==='detail'){
    if(action==='home')go('home')
-   else if(action==='more')document.querySelector('nav .moreBtn')?.click()
+   else if(action==='closeMore')setMenu(false)
+   else if(action==='more'&&!menu)document.querySelector('nav .moreBtn')?.click()
    else if(visible.some(q=>String(q.id)===action))turn(Number(action))
   }
  }
  const dockModel=data.dockReady&&open&&(page==='home'||page==='detail'&&canView)?JSON.stringify({
-  locale,dark,active,page,motion,used,now,status,total:items.length,refreshStatus,busy,
+  locale,dark,active,page,menu,motion,used,now,status,total:items.length,refreshStatus,busy,
   tint:data.glassEnabled?data.transparency/100:0,
   visible:visible.map(q=>{
    const r=!q.unavailable&&primary(q)
@@ -481,7 +494,7 @@ function App(){
    <div key="home" className="scroll content"><div className="natural list">{visible.length?
     visible.map(q=><Summary key={q.id} p={q} {...{now,used}} view={()=>turn(q.id)}/>):empty}
    </div></div>
-   <footer><Action data-act="all" className="manage" onClick={()=>go('all')}>{t('我的 AI')} <span>{visible.length}/{items.length}</span><Icon n="next"/></Action><small>{t(status)}</small>{reload}</footer>
+   <footer {...(data.dockReady&&layoutOnly)}><Action data-act="all" className="manage" onClick={()=>go('all')}>{t('我的 AI')} <span>{visible.length}/{items.length}</span><Icon n="next"/></Action><small>{t(status)}</small>{reload}</footer>
   </>
  }
  function other(){
@@ -557,7 +570,7 @@ function App(){
   <div className="frame">
    <GlassCard className={'quota-shell shell '+(page==='home'?'main':detail?'details':'other')} {...glass}>
     <span className="dust" aria-hidden="true"/>
-    {page==='home'?home():detail?<Details {...{p,visible,used,now,toolbar,reload,go,turn,menu,setMenu,motion,positions}} status={detailStatus}/>:other()}
+    {page==='home'?home():detail?<Details {...{p,visible,used,now,toolbar,reload,go,turn,menu,setMenu,motion,positions}} placeholder={data.dockReady} status={detailStatus}/>:other()}
    </GlassCard>
   </div>
  </div>

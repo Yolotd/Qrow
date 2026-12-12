@@ -54,6 +54,57 @@ internal sealed partial class Popup {
                 throw new Exception("Missing intermediate heights");
             Console.WriteLine("Top and bottom anchors PASS, dark="+night+", distinct heights="+sizes.Count);
         }
+        await CheckDockFocus();
+    }
+    async Task CheckDockFocus(){
+        // Send keys only to the test WebViews, never to the active desktop.
+        async Task Press(Microsoft.Web.WebView2.Core.CoreWebView2 view,string key,int code){
+            foreach(var kind in new[]{"keyDown","keyUp"}){
+                var text=key=="Enter"&&kind=="keyDown"?"\r":"";
+                await view.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",Readers.Json(new{type=kind,key,code=key,text,windowsVirtualKeyCode=code}));
+            }
+            await Task.Delay(100);
+        }
+        var providers=new System.Collections.Generic.List<Provider>(items);
+        foreach(int id in new[]{2,3,6,10})
+            providers.Add(new Provider(id,"Test"+id,"",true){rows={new Bucket{group="Test",period="每周",left=35}}});
+        items=providers.ToArray();Sync();
+        var main=web.CoreWebView2;
+        var bar=dock.CoreWebView2;
+        await Task.Delay(450);
+        if(await main.ExecuteScriptAsync("document.querySelector('nav').inert")!="true")
+            throw new Exception("Duplicate navigation still active");
+        web.Focus();
+        await main.ExecuteScriptAsync("document.querySelector('[data-act=refresh]').focus()");
+        await Press(main,"Tab",9);
+        if(!dock.ContainsFocus||await bar.ExecuteScriptAsync("document.activeElement.dataset.act")!="\"home\"")
+            throw new Exception("Tab missed the visible navigation");
+        await Press(bar,"Tab",9);
+        await Press(bar,"ArrowRight",39);
+        if(!dock.ContainsFocus||await JsTitle()!="\"Antigravity\"")throw new Exception("Arrow navigation lost focus");
+        await Press(bar,"Tab",9);
+        foreach(bool select in new[]{false,true}){
+            if(await bar.ExecuteScriptAsync("document.activeElement.matches('.moreBtn')")!="true")
+                throw new Exception("Tab did not reach the overflow button");
+            await Press(bar,"Enter",13);
+            await Task.Delay(450);
+            if(await main.ExecuteScriptAsync("document.activeElement.matches('.pop button')")!="true"||
+               await bar.ExecuteScriptAsync("document.querySelector('.moreBtn').ariaExpanded")!="\"true\"")
+                throw new Exception("Menu not focused or expanded");
+            if(select)await main.ExecuteScriptAsync("document.querySelector('.pop button:last-child').click()");
+            else await Press(main,"Escape",27);
+            await Task.Delay(450);
+            if(await main.ExecuteScriptAsync("!document.querySelector('.platformPopup')")!="true"||
+               await bar.ExecuteScriptAsync("document.activeElement.matches('.moreBtn[aria-expanded=false]')")!="true"||
+               !dock.ContainsFocus)
+                throw new Exception("Visible dock focus not restored, selection="+select);
+        }
+        if(await JsTitle()!="\"Test10\"")throw new Exception("Menu selection lost");
+        FallbackDock();
+        await Task.Delay(350);
+        if(dock.Visible||await main.ExecuteScriptAsync("!document.querySelector('nav').inert")!="true")
+            throw new Exception("Single-view fallback inactive");
+        Console.WriteLine("Native dock focus, Escape, selection and fallback PASS");
     }
     Task<string> JsTitle()=>web.CoreWebView2.ExecuteScriptAsync("document.querySelector('.intro h2')?.innerText");
     internal async Task Preview(int level){
