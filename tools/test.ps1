@@ -44,7 +44,14 @@ Copy-Item -LiteralPath dist/Qrow-Setup.exe -Destination $testDir -Force
 function Invoke-QuotaSelfTest([string]$FileName){
     $p=Start-Process -FilePath (Join-Path $testDir $FileName) -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
     if(!$p.WaitForExit(150000)){throw "$FileName timed out"}
-    if($p.ExitCode -ne 0){throw "$FileName failed with code $($p.ExitCode)"}
+    if($p.ExitCode -ne 0){
+        $failure=Join-Path $testDir 'install-error.txt'
+        if(Test-Path -LiteralPath $failure){
+            $diagnostic=Get-Content -LiteralPath $failure -Raw
+            Write-Output ([regex]::Matches($diagnostic,'[\w.]+Exception|0x[0-9A-Fa-f]{8}|Quota\.\w+\.\w+|stage=\w+') | ForEach-Object {$_.Value})
+        }
+        throw "$FileName failed with code $($p.ExitCode)"
+    }
 }
 Invoke-QuotaSelfTest 'Qrow-Setup.exe'
 Write-Output 'Install, update, uninstall, unrelated-file preservation and ZIP checks passed.'

@@ -52,7 +52,7 @@ function Summary({p,used,now,view}){
  const r=primary(p)
  const extra=r&&p.rows.find(b=>b.group===r.group&&b.period!==r.period)
  const secondary=extra&&amount(extra,used,now)
- const subtitle=r?(r.group!==p.name?r.group:''):p.starting?'':'API 余额'
+ const subtitle=r?(r.group!==p.name?r.group:''):p.starting?'':'余额'
  return <button className={'summary item'+(!r?' monetary':'')} data-act={'windows:'+p.id} onClick={view} title={'查看 '+p.name+' 的'+(r?'全部额度':'余额')}>
   <span className="label"><Logo id={p.id}/><b>{p.name}</b><small title={p.account||undefined}>{p.stale?'上次 '+stamp(p.updatedAt):[p.plan||subtitle,p.account].filter(Boolean).join(' · ')}</small></span>
   {r?<span className="primary"><span className="period">{r.period}</span><Value {...{r,used,now}}/></span>:<Balances p={p}/>}<Icon n="next"/>
@@ -112,17 +112,18 @@ function OtherAccounts({p}){
 }
 function Connect({p,refresh,used,now}){
  const routes=regions[p.id]
+ const state=!connected(p)&&['未登录','未订阅','登录已过期','无查询权限','未安装','未连接','暂无额度数据','未获取到额度'].includes(p.note)?p.note:''
  return <div className="connection">
-  <div className="line"><b>{p.via}</b><small>{connected(p)?'已连接':p.detected?'已识别':'未识别'}</small></div>
+  <div className="line"><b>{p.via}</b><small>{connected(p)?'已连接':state||(p.detected?'已安装':'未检测到')}</small></div>
   <AccountLine p={p}/><OtherAccounts p={p}/>
   {p.alternate&&<Alternate p={p.alternate} used={used} now={now}/>}
-  {p.note&&<p>{p.note}</p>}
+  {!state&&p.note&&<p>{p.note}</p>}
   {p.regions?.map(r=><p key={r.label}>{r.label} · {r.connected?'已连接':r.note||'未连接'}</p>)}
   {routes?<><div className="portals">
    {routes.map(([id,label])=><Action key={id} data-act={'region:'+id} onClick={()=>send('region:'+id)}>{label} ↗</Action>)}
    <Action className="accent" data-act={'authorize:'+p.id} onClick={()=>send('authorize:'+p.id)}>本机授权</Action>
   </div></>:
-  p.action&&<Action className="accent" data-act={'link:'+p.id} onClick={()=>send('link:'+p.id)}>官方安装指引 ↗</Action>}
+  p.action&&(!p.detected||p.note?.includes('未安装'))&&<Action className="accent" data-act={'link:'+p.id} onClick={()=>send('link:'+p.id)}>官方安装指引 ↗</Action>}
   <Action data-act="refresh" onClick={refresh}>重新检测</Action>
  </div>
 }
@@ -144,26 +145,21 @@ function Alternate({p,used,now}){
   <QuotaGroups {...{p,used,now}}/><OtherAccounts p={p}/>
  </section>
 }
-function Details({p,visible,used,now,tabs,reload,status,go,turn,menu,setMenu,motion}){
+function Details({p,visible,used,now,toolbar,reload,status,go,turn,menu,setMenu,motion}){
  const multiple=visible.length>1
  return <>
-  <div className="detailActions" role="group" aria-label="详情操作">
-   {!multiple&&<Tool icon="back" name="返回总览" action="home" act={()=>go('home')}/>}
-   <Action data-act="settings" onClick={()=>go('settings')}><Icon n="gear"/>设置</Action>
-   <Action onClick={()=>go('about')}><Icon n="info"/>关于</Action>
-   <Tool icon="exit" name="退出程序" act={()=>send('quit')}/>{reload}
-  </div>
+  {toolbar}
   <div className="scroll content" key={p.id}>
    <div className="natural data">
-    <section className="intro"><div><h2>{p.name}</h2><small>{[!p.account&&p.plan,status].filter(Boolean).join(' · ')}</small></div>{p.rows.length>0&&tabs}</section>
+    <section className="intro"><div><h2>{p.name}</h2><small>{[!p.account&&p.plan,status].filter(Boolean).join(' · ')}</small></div>{reload}</section>
     <AccountLine p={p}/>
     {p.note&&<p className="note">{p.note}</p>}
-    {p.balances.map(b=><div className="line funds" key={b.currency}><span>{b.currency==='CNY'?'人民币余额':'美元余额'}</span><strong className="balance">{money(b)}</strong></div>)}
+    {p.balances.map(b=><div className="line funds" key={b.currency}><span>余额</span><strong className="balance">{money(b)}</strong></div>)}
     <QuotaGroups {...{p,used,now}}/><OtherAccounts p={p}/>
     {p.alternate&&<Alternate p={p.alternate} used={used} now={now}/>}
    </div>
   </div>
-  {multiple&&<PlatformNav {...{p,visible,used,now,motion,turn,menu,setMenu}} back={()=>go('home')}/>}
+  {multiple?<PlatformNav {...{p,visible,used,now,motion,turn,menu,setMenu}} back={()=>go('home')}/>:<footer><Action data-act="home" onClick={()=>go('home')}><Icon n="back"/>返回总览</Action></footer>}
  </>
 }
 
@@ -261,9 +257,10 @@ function App(){
  const reload=<Tool icon="refresh" action="refresh" name="刷新额度" cl={busy?'spin':''} act={refresh}/>
  const empty=<div className="empty">{busy||waitingForGoogle?'正在读取本机额度…':'暂无可显示的额度'}<small>{busy||waitingForGoogle?'':'我的 AI · 连接状态'}</small></div>
  const title={all:'我的 AI',settings:'显示设置',about:'关于',info:p?.name}
+ const toolbar=<header><h1><Mark/>Qrow</h1>{tabs}<Tool action="theme" icon={dark?'sun':'moon'} name="切换主题" act={()=>pref('dark',!dark)}/><Tool action="settings" icon="gear" name="显示设置" act={()=>go('settings')}/></header>
  function home(){
   return <>
-   <header><h1><Mark/>Qrow</h1>{tabs}<Tool action="theme" icon={dark?'sun':'moon'} name="切换主题" act={()=>pref('dark',!dark)}/><Tool action="settings" icon="gear" name="显示设置" act={()=>go('settings')}/></header>
+   {toolbar}
    <div className="scroll content"><div className="natural list">{visible.length?
     visible.map(q=><Summary key={q.id} p={q} {...{now,used}} view={()=>turn(q.id)}/>):empty}
    </div></div>
@@ -289,7 +286,7 @@ function App(){
     </>}
     {page==='settings'&&<>
      <p>弹窗宽度</p><Choices label="弹窗宽度" options={['自动','宽版','紧凑','窄版']} value={Math.max(0,widthValues.indexOf(width))} change={i=>pref('width',widthValues[i])}/>
-     {[['strip','天气旁显示额度',strip],['dark','深色模式',dark],['motion','流光动效',motion]].map(([key,label,on])=>
+     {[['strip','任务栏显示',strip],['dark','深色模式',dark],['motion','流光动效',motion]].map(([key,label,on])=>
       <Action key={key} data-act={key} aria-pressed={on} onClick={()=>pref(key,!on)}>{label}<Switch on={on}/></Action>)}
      <Action data-act="interval" onClick={()=>pref('interval',({1:5,5:10,10:15,15:1})[interval])}>自动刷新<small>{interval} 分钟</small></Action>
      <Action data-act="all" onClick={()=>go('all')}>我的 AI <Icon n="next"/></Action>
@@ -306,7 +303,7 @@ function App(){
   <div className="frame">
    <GlassCard className={'quota-shell shell '+(page==='home'?'main':detail?'details':'other')} {...glass}>
     <span className="dust" aria-hidden="true"/>
-    {page==='home'?home():detail?<Details {...{p,visible,used,now,tabs,reload,go,turn,menu,setMenu,motion}} status={detailStatus}/>:other()}
+    {page==='home'?home():detail?<Details {...{p,visible,used,now,toolbar,reload,go,turn,menu,setMenu,motion}} status={detailStatus}/>:other()}
    </GlassCard>
   </div>
  </div>

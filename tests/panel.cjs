@@ -57,7 +57,7 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  }));
  await inject(solo);
  assert.equal(await page.locator('nav').count(),0);
- assert.equal(await page.locator('.detailActions [data-act=home]').count(),1);
+ assert.equal(await page.locator('footer [data-act=home]').count(),1);
  for(const width of [260,336,410]){await page.setViewportSize({width,height:400});await check()}
  await inject(payload);assert.equal(await page.locator('nav').count(),1);
  await inject(solo);assert.equal(await page.locator('nav').count(),0);
@@ -110,9 +110,20 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.equal(await el('windows:0').locator('.value').textContent(),'15%');
  assert.deepEqual(await el('windows:7').locator('.balance').allTextContents(),['¥12.30','$0.001541']);
  assert.equal(await el('windows:7').locator('.rail').count(),0);
- await click('windows:7');
+ const barHeight=async selector=>page.locator(selector).evaluate(n=>n.offsetHeight);
+ assert.equal(await barHeight('footer'),81);
+ const coordinates=()=>page.locator('header .tool,header .mode').evaluateAll(nodes=>nodes.map(n=>[n.offsetLeft,n.offsetTop,n.offsetWidth,n.offsetHeight]));
+ const homeTools=await coordinates();
+ assert.equal(homeTools.length,3);
+ await click('windows:7');assert.deepEqual(await coordinates(),homeTools);
+ for(const width of [410,336,320,260]){
+   await page.setViewportSize({width,height:540});
+   assert.equal(await barHeight('nav'),81);
+ }
+ await page.setViewportSize({width:410,height:540});
+ assert.deepEqual(await page.locator('.funds span').allTextContents(),['余额','余额']);
  assert.deepEqual(await page.locator('.funds strong').allTextContents(),['¥12.30','$0.001541']);
- assert.equal(await page.locator('.data .rail,.mode').count(),0);
+ assert.equal(await page.locator('.data .rail,.data .mode').count(),0);
  await click('home');
  await click('theme');assert.equal(await page.locator('html.dark').count(),1);
  await click('all');await click('info:1');await click('back');assert.equal(await page.locator('.device').count(),11);
@@ -131,7 +142,7 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.doesNotMatch(await page.locator('.content').innerText(),/当前 Windows 用户/);
  await page.getByRole('radio',{name:'紧凑'}).click();await sent('width:336');
  await click('motion');await sent('motion:0');
- await click('strip');await sent('strip:0');
+ assert.equal(await el('strip').innerText(),'任务栏显示');await click('strip');await sent('strip:0');
  await click('home');
  await inject({...payload,busy:true,time:0,items:items.map(p=>p.id===7?{...p,balances:[]}:p)});
  assert.equal(await page.locator('.summary').count(),3);

@@ -56,6 +56,7 @@ html,body,#panel,#panel .native{background:transparent}
 .native .platformTabs:has(button:nth-of-type(2):last-of-type){max-width:150px}
 .native .platformTabs:has(button:nth-of-type(3):last-of-type){max-width:224px}
 .native .platformTabs:has(button:nth-of-type(4):last-of-type){max-width:298px}
+.native :is(footer,nav){box-sizing:border-box;flex:0 0 81px;height:81px}
 .native nav{justify-content:flex-start}
 .native nav>.tool{flex:none}
 .native nav .moreBtn{margin-left:auto}

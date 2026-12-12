@@ -3,7 +3,7 @@ const services = [
  ['Codex','codex-color','Plus',[['5 小时',76,'1 小时 24 分钟'],['每周',38,'3 天 8 小时']]],
  ['Antigravity','antigravity-color','Gemini',[['5 小时',88,'2 小时 18 分钟'],['每周',64,'2 天 6 小时'],['5 小时',52,'46 分钟','Claude 与 GPT']]],
  ['Claude Code','claude-color','Max',[['5 小时',16,'32 分钟'],['每周',43,'1 天 5 小时']]],
- ['DeepSeek','deepseek-color','API 余额',[]],
+ ['DeepSeek','deepseek-color','余额',[]],
  ['GitHub Copilot','githubcopilot'],['Grok Build','grok'],['Kimi Code','kimi-color'],['智谱 ZCode','zhipu-color'],['MiniMax Code','minimax-color'],['Cursor','cursor'],['Gemini CLI','gemini-color']
 ]
 const get = q=>document.querySelector(q)
@@ -20,7 +20,7 @@ const row = (id,period,index=-1)=>{
  const [label,left,time,group]=period||[]
  const summary=index<0
  const tag=summary?'button':'div'
- const title=summary?logo(id)+'<b>'+name+'</b><small>'+plan+'</small>':'<b>'+(group?group+' · ':'')+(label?label+'额度':'人民币余额')+'</b>'
+ const title=summary?logo(id)+'<b>'+name+'</b><small>'+plan+'</small>':'<b>'+(group?group+' · ':'')+(label?label+'额度':'余额')+'</b>'
  const metric=period?'<strong>'+amount(left)+'<i>%</i></strong>':'<strong>'+currency+'</strong>'
  let html='<'+tag+' class="row'+(left<=20?' low':'')+'"'+(summary?' data-pick="'+id+'"':'')+'><span class="primary">'+title+'<span class="tag">'+(summary&&label?'<small>'+label+'</small>':'')+metric+'</span>'+(summary?arrow:'')+'</span>'
  if(period){

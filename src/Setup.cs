@@ -212,6 +212,35 @@ internal sealed class Setup:Form {
         for(DirectoryInfo d=new DirectoryInfo(full);d!=null;d=d.Parent)
             if(d.Exists&&(d.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("不支持重定向安装目录");
     }
+    // Use the Unicode shell interface even on Windows installations with a non-Chinese code page.
+    [ComImport,Guid("000214F9-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellLinkW {
+        void GetPath([Out,MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder path,int length,IntPtr data,uint flags);
+        void GetIDList();void SetIDList();void GetDescription();
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string description);
+        void GetWorkingDirectory();
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string directory);
+        void GetArguments();void SetArguments();void GetHotkey();void SetHotkey();
+        void GetShowCmd();void SetShowCmd();void GetIconLocation();void SetIconLocation();
+        void SetRelativePath();void Resolve();
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+    }
+    static void Shortcut(string target,string shortcut,bool remove){
+        var item=(IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+        try{
+            var file=(System.Runtime.InteropServices.ComTypes.IPersistFile)item;
+            string path=Path.Combine(target,"Qrow.exe");
+            if(remove){
+                file.Load(shortcut,0);
+                var actual=new System.Text.StringBuilder(32768);
+                item.GetPath(actual,actual.Capacity,IntPtr.Zero,4);
+                if(String.Equals(actual.ToString(),path,StringComparison.OrdinalIgnoreCase))File.Delete(shortcut);
+            }else{
+                item.SetPath(path);item.SetWorkingDirectory(target);item.SetDescription("Qrow · AI 额度");
+                file.Save(shortcut,true);
+            }
+        }finally{Marshal.FinalReleaseComObject(item);}
+    }
     static void Install(string target,string shortcut){
         ValidateFolder(target);Directory.CreateDirectory(target);
         using(var zip=new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"),ZipArchiveMode.Read)){
@@ -222,20 +251,11 @@ internal sealed class Setup:Form {
                 e.ExtractToFile(dest,true);
             }
         }
-        var path=Path.Combine(target,"Qrow.exe");
-        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-        dynamic item=shell.CreateShortcut(shortcut);
-        item.TargetPath=path;item.WorkingDirectory=target;item.Description="Qrow · AI 额度";item.Save();
-        Marshal.FinalReleaseComObject(item);Marshal.FinalReleaseComObject(shell);
+        Shortcut(target,shortcut,false);
     }
     static void Uninstall(string target,string shortcut){
         ValidateFolder(target);
-        if(File.Exists(shortcut)){
-            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-            dynamic item=shell.CreateShortcut(shortcut);
-            if(String.Equals(item.TargetPath,Path.Combine(target,"Qrow.exe"),StringComparison.OrdinalIgnoreCase))File.Delete(shortcut);
-            Marshal.FinalReleaseComObject(item);Marshal.FinalReleaseComObject(shell);
-        }
+        if(File.Exists(shortcut))Shortcut(target,shortcut,true);
         using(var zip=new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"),ZipArchiveMode.Read))
             foreach(var entry in zip.Entries)if(entry.FullName==entry.Name)File.Delete(Path.Combine(target,entry.Name));
         if(Directory.Exists(target)&&!Directory.EnumerateFileSystemEntries(target).Any())Directory.Delete(target);
@@ -283,7 +303,7 @@ internal sealed class Setup:Form {
                 if(LocalData.LoadInstallDir(store)!=null)return 12;
                 LocalData.SaveInstallDir(store,null);Directory.Delete(store);Directory.Delete(root);
                 return 0;
-            }catch(Exception e){File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"install-error.txt"),e.ToString());return 1;}
+            }catch(Exception e){File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"install-error.txt"),"0x"+e.HResult.ToString("X8")+" "+e.ToString());return 1;}
         }
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
 #if SETUP_PREVIEW
