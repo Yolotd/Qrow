@@ -20,10 +20,11 @@
 | Codex | 当前账号的额度、套餐和脱敏邮箱。客户端支持时也能列出其他会话，Qrow 不会替你切换账号。 |
 | Antigravity | 登录官方 `agy` 后，查看脱敏账号、套餐和各模型组的额度及重置时间。 |
 | Claude Code | 仅当官方客户端返回有效额度窗口时显示。 |
-| GitHub Copilot、Grok Build | 通过各自的命令行工具查询，取决于客户端版本和账号权限。 |
+| GitHub Copilot、Grok | 通过各自的命令行工具查询，取决于客户端版本和账号权限。 |
 | Kimi Code、智谱 BigModel / Z.ai、MiniMax | 国内和海外套餐分别授权。额度解析已用样例验证，付费订阅待实测。 |
 | DeepSeek | 授权后按币种显示余额。 |
-| Cursor | 仅检测安装，暂不显示额度。 |
+
+Grok Build（原 Cursor）、Grok Bot 和 Grok CLI 统一显示为 Grok。Qrow 只查询当前 Grok CLI 账号，不相加不同产品、账号或旧套餐的额度。
 
 ## 其他账号在哪看？
 

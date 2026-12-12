@@ -47,7 +47,6 @@ internal static class SignIn {
     internal static string UsagePage(int id){
         switch(id){
             case 2:return "https://claude.ai/settings/usage";
-            case 4:return "https://cursor.com/dashboard";
             case 6:return "https://grok.com/dashboard/usage";
             default:return "";
         }
@@ -59,7 +58,7 @@ internal static class SignIn {
             case 2:return "https://code.claude.com/docs/en/authentication";
             case 3:return "https://cli.github.com/manual/gh_auth_login";
 
-            case 6:return "https://docs.grok.com/build/agents-window/help/getting-started/install";
+            case 6:return "https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md";
             default:return "";
         }
     }
@@ -109,11 +108,12 @@ internal static class SignIn {
         switch(id){
             case 0:return "login";
             case 2:return "auth login --claudeai";
+            case 6:return "login --oauth";
             default:throw new ArgumentOutOfRangeException(nameof(id));
         }
     }
     internal static ProcessStartInfo Command(string binary,string home,bool help,int id=0){
-        if(!Independent(id)||String.IsNullOrWhiteSpace(home))throw new ArgumentException();
+        if((!Independent(id)&&id!=6)||String.IsNullOrWhiteSpace(home))throw new ArgumentException();
         // Claude may ask the user to complete a browser flow in its own terminal.
         // Qrow never receives login output or a pasted authorization code.
         bool terminal=!help&&id==2;
@@ -133,7 +133,10 @@ internal static class SignIn {
             if(!String.IsNullOrEmpty(value))info.EnvironmentVariables[name]=value;
         }
         info.EnvironmentVariables["PATH"]=Environment.SystemDirectory;
-        info.EnvironmentVariables[ProfileKey(id)]=home;
+        if(id==6){
+            var custom=Environment.GetEnvironmentVariable("GROK_HOME");
+            if(!String.IsNullOrEmpty(custom))info.EnvironmentVariables["GROK_HOME"]=Readers.ConfigFolder(custom);
+        }else info.EnvironmentVariables[ProfileKey(id)]=home;
         if(id==2){
             info.EnvironmentVariables["DISABLE_AUTOUPDATER"]="1";
             info.EnvironmentVariables["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]="1";
@@ -209,12 +212,42 @@ internal static class SignIn {
         }catch(Exception){} // No paths, account identifiers or login output in logs.
         finally{Interlocked.Exchange(ref pending,0);}
     }
+    // Grok's login replaces the CLI login. Offer it only after auth-required
+    // and a separate explicit confirmation; never launch it from polling.
+    static string OpenGrok(){
+        var binary=new Detection().Grok;
+        if(binary==null)return "未安装 Grok CLI";
+        var home=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        LocalData.Validate(binary);
+        using(var locked=new FileStream(binary,FileMode.Open,FileAccess.Read,FileShare.Read)){
+            if(!Publisher.Allowed(6,binary,LoginCommand(6)))return "未通过官方签名校验";
+            if(!Regex.IsMatch(Inspect(binary,home,6,"--help"),@"(?m)^\s+login\s+")||
+               !Regex.IsMatch(Inspect(binary,home,6,"login --help"),@"(?m)^\s+--oauth(?:\s|$)"))
+                return "当前客户端不支持网页登录";
+            var login=Process.Start(Command(binary,home,false,6));
+            login.StandardInput.Close();
+            Task.Run(()=>{
+                try{
+                    using(login){
+                        if(!login.WaitForExit(300000)){try{login.Kill();}catch{}return;}
+                        Completed=login.ExitCode==0;
+                    }
+                }catch{}finally{Interlocked.Exchange(ref pending,0);}
+            });
+        }
+        return "";
+    }
     internal static string Open(int id){
-        if(!Independent(id))return Guide(id)==""?"暂不支持添加账号":"请查看官方登录指引";
+        if(id!=6&&!Independent(id))return Guide(id)==""?"暂不支持添加账号":"请查看官方登录指引";
         if(Interlocked.CompareExchange(ref pending,1,0)!=0)return "登录进行中";
         Completed=false;
         bool started=false;
         try{
+            if(id==6){
+                string result=OpenGrok();
+                started=result=="";
+                return result;
+            }
             var detected=new Detection();
             var binary=id==0?detected.Codex:detected.ClaudeCli;
             if(String.IsNullOrEmpty(binary))return id==0?"未安装 Codex":"未安装 Claude Code";

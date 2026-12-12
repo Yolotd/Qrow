@@ -47,8 +47,8 @@ try{
    await p.click('#back')
   }
   const platforms=p.locator('.logos button')
-  assert.equal(await platforms.count(),10)
-  for(let i=0;i<10;i++){
+  assert.equal(await platforms.count(),9)
+  for(let i=0;i<9;i++){
     const b=platforms.nth(i)
     await b.evaluate(e=>e.scrollIntoView({block:'center'}))
     await b.click()

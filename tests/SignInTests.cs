@@ -25,6 +25,9 @@ internal static class SignInTests {
         Check(SignIn.Supported("Commands:\n  login       Manage login\n  app-server  Start server"),"capability");
         Check(!SignIn.Supported("  login-status Check login\n  app-server Start")&&
             !SignIn.Supported("  login Manage login\n  something-else"),"misleading capability");
+        var grokLogin=SignIn.Command("grok.exe","test",false,6);
+        Check(grokLogin.Arguments=="login --oauth"&&!grokLogin.UseShellExecute&&!grokLogin.RedirectStandardOutput&&
+            grokLogin.EnvironmentVariables["GROK_API_KEY"]==null&&!SignIn.Independent(6),"explicit Grok login only");
         var command=SignIn.Command("codex.exe","isolated",false);
         Check(command.Arguments=="login"&&!command.UseShellExecute&&command.CreateNoWindow,"fixed command");
         Check(command.WorkingDirectory=="isolated"&&command.EnvironmentVariables["CODEX_HOME"]=="isolated","single isolated home");
@@ -50,7 +53,7 @@ internal static class SignInTests {
         Check(!SignIn.ClaudeStatus(empty,@"C:\private\隔离",true)&&!SignIn.ClaudeStatus(active,@"C:\private\隔离",false),"wrong login state");
         foreach(var json in new[]{null,"","{}","{","{\"loggedIn\":false}",empty.Replace("false","\"false\""),empty.Replace("隔离","default"),empty.Replace("隔离","隔离2")})
             Check(!SignIn.ClaudeStatus(json,@"C:\private\隔离",false),"unexpected fallback");
-        foreach(int id in new[]{2,4,6})Check(new Uri(SignIn.UsagePage(id)).Scheme=="https","usage page");
+        foreach(int id in new[]{2,6})Check(new Uri(SignIn.UsagePage(id)).Scheme=="https","usage page");
         Check(SignIn.UsagePage(5)==""&&SignIn.UsagePage(-1)=="","reject unsupported page");
         var root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"signin-test-"+Guid.NewGuid().ToString("N"));
         var folders=new List<string>();

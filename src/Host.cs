@@ -485,7 +485,10 @@ internal sealed partial class Popup:Form {
     }
     bool startingLogin;
     async void StartLogin(int id){
-        if(Host.Check||startingLogin||closing||!SignIn.Independent(id))return;
+        if(Host.Check||!Visible||startingLogin||closing)return;
+        if(id==6){
+            if(!items.Any(p=>p.id==6&&!p.pending&&p.note=="需登录 Grok CLI"))return;
+        }else if(!SignIn.Independent(id))return;
         startingLogin=true;
         try{
             var message=await Task.Run(()=>SignIn.Open(id));
@@ -495,7 +498,7 @@ internal sealed partial class Popup:Form {
             while(!closing&&SignIn.Busy)await Task.Delay(1000);
             if(closing)return;
             Send(new{kind="login",message=SignIn.Completed?"已登录":"登录未完成"});
-            if(SignIn.Completed)await RefreshAccount(id);
+            if(SignIn.Completed)await RefreshAccount(id,id==6);
         }catch{if(!closing)Send(new{kind="login",message="无法启动登录"});}
         finally{startingLogin=false;}
     }
@@ -740,6 +743,9 @@ internal sealed partial class Popup:Form {
                 if(source.unavailable){list.Add(Tuple.Create(p.id,"—"));continue;}
                 if(p.starting&&p.pending&&!p.HasValue()){list.Add(Tuple.Create(p.id,"…"));continue;}
                 string prior=p.stale?"≈":"";
+                if(p.credits!=""&&p.rows.Count==0){
+                    list.Add(Tuple.Create(p.id,prior+p.credits+" 积分"));continue;
+                }
                 if(p.balances.Count>0){
                     var amount=String.Join(" / ",p.balances.Select(bal=>(bal.currency=="CNY"?"¥":"$")+bal.amount));
                     list.Add(Tuple.Create(p.id,prior+amount));continue;
@@ -764,7 +770,7 @@ internal sealed partial class Popup:Form {
         if(!Host.Check||testing||!ready||busy||at==0||items.Any(p=>p.pending))return;testing=true;
         try{
             Host.Log("dataMs="+uptime.ElapsedMilliseconds);
-            if(!items.Select(x=>x.id).SequenceEqual(new[]{0,1,2,3,4,6,7,8,9,10}))throw new Exception("Provider inventory");
+            if(!items.Select(x=>x.id).SequenceEqual(new[]{0,1,2,3,6,7,8,9,10}))throw new Exception("Provider inventory");
             foreach(var root in items){
                 var secondary=root.Accounts().Skip(1).FirstOrDefault(q=>q.selectable);
                 if(secondary==null)continue;

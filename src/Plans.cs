@@ -67,7 +67,7 @@ internal static partial class Readers {
             return;
         }
         if(p.id==8)Kimi(p,json);else if(p.id==9)Glm(p,json);else if(p.id==10)MiniMax(p,json);
-        if(p.rows.Count==0)p.note="未返回可识别的套餐周期";
+        if(!p.HasValue())p.note=p.id==8&&p.plan=="Free"?"未提供额度":"未返回可识别的套餐周期";
     }
     internal static void MergeRegion(Provider p,Provider result,PlanRoute route){
         if(p.id!=route.Id||result.id!=p.id)throw new InvalidDataException();
@@ -134,6 +134,7 @@ internal static partial class Readers {
             if(result.account!="")dest.account=dest.account==""?result.account:dest.account+" · "+result.account;
             dest.accountKey+=(a.identity??"invalid-"+a.route.Variable);
             dest.displayKey+=a.tag;
+            if(p.id==10)dest.credits=result.credits;
             if(p.id==7){
                 dest.balances=result.balances;dest.note=result.note;dest.plan=result.plan;
             }else{
@@ -193,8 +194,40 @@ internal static partial class Readers {
     }
     static long? KimiReset(object pool)=>Moment(pool,"resetAt")??Moment(pool,"resetTime")??
         Moment(pool,"reset_at")??Moment(pool,"reset_time");
+    static string KimiTier(object part){
+        var user=Get(part,"user");
+        var membership=Get(user,"membership")??Get(part,"membership");
+        // Only use a tier actually present in this response. /me is a separate
+        // authorization flow and must not be probed with a Code API key.
+        var label=Subscription(part,"planName","plan_name","plan","membership","user_level_name","userLevelName");
+        if(label=="")label=Subscription(user,"user_level_name","userLevelName");
+        if(label=="")label=Subscription(membership,"name","level");
+        if(label!="")return label;
+        foreach(var name in new[]{Str(part,"user_level_name"),Str(part,"userLevelName"),
+            Str(user,"user_level_name"),Str(user,"userLevelName"),Str(membership,"name"),
+            Str(part,"planName"),Str(part,"plan_name"),Str(part,"plan")}){
+            switch(name.Trim().ToLowerInvariant()){
+                case "adagio":case "level_free":return "Free";
+                case "go":return "Go";
+                case "andante":return "Andante";
+                case "moderato":return "Moderato";
+                case "allegretto":return "Allegretto";
+                case "allegro":return "Allegro";
+                case "vivace":return "Vivace";
+            }
+        }
+        // LEVEL_BASIC and LEVEL_TRIAL have not consistently identified a product.
+        switch(Str(membership,"level")){
+            case "LEVEL_FREE":return "Free";
+            case "LEVEL_MODERATO":case "LEVEL_STANDARD":return "Moderato";
+            case "LEVEL_INTERMEDIATE":return "Allegretto";
+            case "LEVEL_ADVANCED":return "Allegro";
+            case "LEVEL_PREMIUM":return "Vivace";
+            default:return "";
+        }
+    }
     public static void Kimi(Provider p,string json) {
-        object data=Parse(json);
+        object root=Parse(json),data=root;
         var envelope=Get(data,"data");
         // The coding API has both a legacy count response and a ratio
         // response (MoonshotAI/kimi-code#3908). Keep one row per window.
@@ -203,17 +236,8 @@ internal static partial class Readers {
             data=Get(envelope,"quota");
         }
         var main=Get(data,"usage");
-        p.plan=Subscription(data,"planName","plan_name","plan","membership");
-        if(p.plan==""){
-            // Do not map ambiguous legacy BASIC/TRIAL levels to paid products.
-            switch(Str(Get(Get(data,"user"),"membership"),"level")){
-                case "LEVEL_FREE":p.plan="Free";break;
-                case "LEVEL_MODERATO":case "LEVEL_STANDARD":p.plan="Moderato";break;
-                case "LEVEL_INTERMEDIATE":p.plan="Allegretto";break;
-                case "LEVEL_ADVANCED":p.plan="Allegro";break;
-                case "LEVEL_PREMIUM":p.plan="Vivace";break;
-            }
-        }
+        var tiers=new[]{root,envelope,data}.Select(KimiTier).Where(v=>v!="").Distinct().ToArray();
+        p.plan=tiers.Length==1?tiers[0]:"";
         object pools=Get(data,"usages");
         foreach(string key in new[]{"limit_7d","limit_5h","limit_month_total"}){
             string camel=key=="limit_7d"?"limit7d":key=="limit_5h"?"limit5h":"limitMonthTotal";
@@ -222,7 +246,9 @@ internal static partial class Readers {
             if(!(ratio>=0&&ratio<=1))continue;
             Add(p,key=="limit_7d"?"kimi-week":"kimi-"+key,"Kimi",key=="limit_7d"?"每周":key=="limit_5h"?"5 小时":"每月",100*(1-ratio),KimiReset(pool));
         }
-        Add(p,"kimi-week","Kimi","每周",LeftOf(main,"limit","used"),KimiReset(main));
+        // A lone usage object can also come from a lapsed account with no tier.
+        bool unspecified=Items(data,"limits").Length==0&&pools==null;
+        Add(p,unspecified?"kimi-current":"kimi-week","Kimi",unspecified?"当前周期":"每周",LeftOf(main,"limit","used"),KimiReset(main));
         foreach(var w in Items(data,"limits")){
             object window=Get(w,"window"),q=Get(w,"detail");
             var dur=Number(window,"duration");
@@ -254,9 +280,19 @@ internal static partial class Readers {
             Add(p,"glm-"+WindowId(type+"-"+period+(period=="当前周期"?unit?.ToString(CultureInfo.InvariantCulture):""),period=="当前周期"?count:null),type=="TIME_LIMIT"?"MCP":"Coding Plan",period,remaining,Millis(w,"nextResetTime"));
         }
     }
+    // Optional field only. Never send a plan key to a separate membership endpoint.
+    // Never substitute the API wallet, a token count or the purchased subset.
+    internal static string MiniMaxCreditTotal(string membershipJson){
+        var data=Parse(membershipJson);
+        if(Get(data,"error")!=null||Get(data,"success") as bool?==false||
+            (Number(Get(data,"base_resp"),"status_code")??0)!=0)return "";
+        string total=Str(Get(data,"op_credit_summary"),"total_remaining_amount");
+        return System.Text.RegularExpressions.Regex.IsMatch(total,@"\A[0-9]{1,24}(?:\.[0-9]{1,32})?\z")?total:"";
+    }
     public static void MiniMax(Provider p,string json) {
         var data=Parse(json);
         if((Number(Get(data,"base_resp"),"status_code")??0)!=0){p.note="未提供额度";return;}
+        p.credits=MiniMaxCreditTotal(json);
         p.plan=Subscription(data,"plan_name","planName","plan");
         foreach(var m in Items(data,"model_remains").OrderBy(m=>Str(m,"model_name")=="general"?0:1)){
             string model=Str(m,"model_name");

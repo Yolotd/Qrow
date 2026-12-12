@@ -7,8 +7,8 @@ export const regions={
  9:[[2,'智谱 BigModel'],[3,'Z.ai 海外']],
  10:[[4,'MiniMax 国内'],[5,'MiniMax 海外']]
 }
-export const shortNames=['Codex','AG','Claude','Copilot','Cursor',null,'Grok','DeepSeek','Kimi','ZCode','MiniMax']
-export const connected=p=>!!(p.rows?.length||p.balances?.length)
+export const shortNames=['Codex','AG','Claude','Copilot',null,null,'Grok','DeepSeek','Kimi','ZCode','MiniMax']
+export const connected=p=>!!(p.rows?.length||p.balances?.length||p.credits)
 export const money=b=>b.pending?'—':(b.currency==='CNY'?'¥':'$')+b.amount
 export function primary(p){
  const main=p.id===0?p.rows.filter(r=>r.group==='Codex'):[]

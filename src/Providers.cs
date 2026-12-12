@@ -59,7 +59,8 @@ internal sealed class Provider {
     public List<string> otherAccounts=new List<string>();
     public Provider alternate;
     public List<Provider> extraAccounts=new List<Provider>();
-    public bool HasValue()=>rows.Count>0||balances.Count>0;
+    public string credits="";
+    public bool HasValue()=>rows.Count>0||balances.Count>0||credits!="";
     public List<Balance> balances=new List<Balance>();
     public int id;
     public bool independent=>SignIn.Independent(id);
@@ -175,7 +176,7 @@ internal static class RefreshPolicy {
             if(q.note!=Readers.QueryFailure&&!q.note.Contains("超时")&&!q.note.Contains("请求过于频繁")&&
                 !q.note.Contains("额度服务返回异常"))return q;
             var copy=q.LastSuccessful(q.note);
-            copy.rows=prior.rows;copy.balances=prior.balances;copy.updatedAt=prior.updatedAt;
+            copy.rows=prior.rows;copy.balances=prior.balances;copy.credits=prior.credits;copy.updatedAt=prior.updatedAt;
             copy.account=prior.account;copy.plan=prior.plan;
             return copy;
         }
@@ -302,26 +303,37 @@ internal static partial class Readers {
     }
     public static void GrokUsage(Provider p,string json){
         var root=Parse(json);
-        var q=Get(root,"billingConfig")??Get(root,"billing_config")??root;
+        var q=Get(root,"config")??Get(root,"billingConfig")??Get(root,"billing_config")??root;
         var emails=new[]{Str(root,"email"),Str(Get(root,"account"),"email"),Str(q,"email"),Str(Get(q,"account"),"email")}
             .Where(x=>AccountLabel(x)!="").Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if(emails.Length>1){ClearProfile(p,ChangedAccount);return;}
         if(emails.Length==1)SetEmail(p,emails[0]);
-        var fields=new[]{"planName","plan_name","subscriptionType","subscription_type","plan"};
+        var fields=new[]{"subscriptionTier","subscription_tier","planName","plan_name","subscriptionType","subscription_type","plan"};
         p.plan=Subscription(q,fields);
         if(p.plan=="")p.plan=Subscription(root,fields);
+        if(p.plan==""){
+            foreach(var data in new[]{q,root})foreach(var key in fields){
+                switch(Str(data,key).Trim().ToLowerInvariant()){
+                    case "hobby":p.plan="Hobby";break;
+                    case "start":p.plan="Start";break;
+                    case "premium":p.plan="Premium";break;
+                    case "super":p.plan="Super";break;
+                    case "teams":p.plan="Teams";break;
+                }
+            }
+        }
         var window=Get(q,"currentPeriod")??Get(q,"current_period");
         var end=Moment(window,"end")??Moment(q,"billingPeriodEnd")??Moment(q,"billing_period_end");
-        string period=Str(window,"periodType")+Str(window,"period_type");
+        string period=(Str(window,"periodType")+Str(window,"period_type")).ToUpperInvariant();
         var used=Number(q,"creditUsagePercent")??Number(q,"credit_usage_percent");
         if(used!=null){
             string label=period.EndsWith("WEEKLY")?"每周":period.EndsWith("MONTHLY")?"每月":"当前周期";
-            Add(p,"grok-credits","Grok Build",label,100-used,end);
+            Add(p,"grok-credits","Grok",label,100-used,end);
         }else{
             var cap=Number(Get(q,"monthlyLimit")??Get(q,"monthly_limit"),"val");
             var count=Number(Get(q,"used"),"val");
             if(cap>0&&count>=0&&count<=cap)
-                Add(p,"grok-month","Grok Build","每月",100-count*100/cap,end);
+                Add(p,"grok-month","Grok","每月",100-count*100/cap,end);
         }
         if(p.rows.Count==0)p.note="未提供额度";
     }
@@ -495,7 +507,7 @@ internal static partial class Readers {
     internal static string GoogleAccount(string output)=>AccountLabel(GoogleEmail(output));
     const string ChangedAccount="登录账号已变化，请刷新";
     static void ClearProfile(Provider p,string note){
-        p.rows.Clear();p.balances.Clear();p.otherAccounts.Clear();p.account="";p.accountKey="";p.plan="";p.note=note;
+        p.rows.Clear();p.balances.Clear();p.credits="";p.otherAccounts.Clear();p.account="";p.accountKey="";p.plan="";p.note=note;
         p.signedIn=note=="未登录"?(bool?)false:null;
     }
     static bool ClaudeProfile(Provider p,object data){
@@ -510,11 +522,23 @@ internal static partial class Readers {
             }
             SetEmail(p,email);
         }
-        var type=Subscription(data,"subscription_type","subscriptionType");
-        if(type=="")type=Subscription(account,"subscription_type","subscriptionType");
-        string prior=p.plan;
-        if(type!="")p.plan=type;
-        if(prior!=""&&prior!=p.plan){ClearProfile(p,ChangedAccount);return false;}
+        // A missing subscription field is common for token-based sessions, including
+        // paid users. Accept only explicit account-level evidence, never a missing limit.
+        var plans=new HashSet<string>();
+        if(p.plan!="")plans.Add(p.plan);
+        foreach(var part in new[]{data,account}){
+            foreach(var field in new[]{"subscription_type","subscriptionType"}){
+                var label=Subscription(part,field);
+                if(label!="")plans.Add(label);
+                switch(Str(part,field).Trim().ToLowerInvariant()){
+                    case "none":case "not_subscribed":plans.Add("Free");break;
+                }
+            }
+            if(Get(part,"isSubscribed") as bool?==false||Get(part,"is_subscribed") as bool?==false)
+                plans.Add("Free");
+        }
+        if(plans.Count>1){ClearProfile(p,ChangedAccount);return false;}
+        p.plan=plans.FirstOrDefault()??"";
         return true;
     }
     internal static void ClaudeAuth(Provider p,string json,int code){
@@ -528,6 +552,7 @@ internal static partial class Readers {
     }
     public static void ClaudeUsage(Provider p,string json){
         var data=Parse(json);
+        if(Get(data,"loggedIn") as bool?==false){ClearProfile(p,"未登录");return;}
         if(!ClaudeProfile(p,data))return;
         // Absence of a plan, or a session cost, tells us nothing about subscription status.
         string unavailable=p.plan=="Free"?"未订阅":"未提供额度";
@@ -541,7 +566,26 @@ internal static partial class Readers {
             string title=field.EndsWith("opus")?"Opus":field.EndsWith("sonnet")?"Sonnet":"Claude";
             Add(p,"claude-"+field,title,field=="five_hour"?"5 小时":"每周",100-consumed,when);
         }
-        if(p.rows.Count==0)p.note=unavailable;
+        p.note=p.HasValue()?"":unavailable;
+    }
+    internal static void ClaudeStatus(Provider p){
+        if(p.id!=2||p.HasValue()||p.signedIn==false||p.note!="未提供额度")return;
+        if(p.plan=="Free")p.note="未订阅";
+        else if(p.plan==""&&p.signedIn==true)p.note="套餐未知";
+    }
+    internal static async Task<object> ClaudeMetadata(TextReader input,TextWriter output){
+        // Same CLI process and login as get_usage. Neither request contains a user turn.
+        await output.WriteLineAsync(Json(new{type="control_request",request_id="qrow-init",request=new{subtype="initialize",skip_behaviors=true}}));
+        await output.FlushAsync();
+        for(int i=0;i<32;i++){
+            string line=await input.ReadLineAsync();
+            if(line==null||line.Length>1048576)return null;
+            var message=Parse(line);
+            var response=Get(message,"response");
+            if(Str(message,"type")!="control_response"||Str(response,"request_id")!="qrow-init")continue;
+            return Str(response,"subtype")=="success"?Get(Get(response,"response"),"account"):null;
+        }
+        return null;
     }
     static async Task<string> ClaudeControl(Process child,Provider p){
         // Only the non-generating control channel. No user prompt or conversation is sent.
@@ -554,7 +598,20 @@ internal static partial class Readers {
             if(Str(msg,"type")!="control_response")continue;
             var r=Get(msg,"response");
             if(Str(r,"request_id")!="quota-only")continue;
-            if(Str(r,"subtype")=="success"&&Get(r,"response")!=null)return Json(Get(r,"response"));
+            if(Str(r,"subtype")=="success"&&Get(r,"response")!=null){
+                var usage=Get(r,"response");
+                var check=new Provider(2,"Claude","",true);
+                if(ClaudeProfile(check,usage)&&check.plan==""&&Get(usage,"loggedIn") as bool?!=false){
+                    try{
+                        var metadata=ClaudeMetadata(child.StandardOutput,child.StandardInput);
+                        if(await Task.WhenAny(metadata,Task.Delay(1500))==metadata){
+                            var account=await metadata;
+                            if(account!=null)ClaudeProfile(p,account);
+                        }else _=metadata.ContinueWith(t=>{var ignored=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+                    }catch{} // Unsupported initialization must not erase a valid usage reply.
+                }
+                return Json(usage);
+            }
             p.note=Error(Str(r,"error"));return null;
         }
         p.note="未提供额度";return null;
@@ -618,8 +675,42 @@ internal static partial class Readers {
             if(check.HasValue())return Tuple.Create(candidate,true);
         }
     }
-    static async Task<string> Run(Process child,bool codex,Provider p){
+    const string GrokAgent="agent --no-leader stdio";
+    static readonly ConcurrentDictionary<string,DateTime> grokAgents=new ConcurrentDictionary<string,DateTime>();
+    internal static async Task<string> GrokBilling(TextReader input,TextWriter output,Provider status){
+        // Signed CLI only. Ask for billing metadata without opening a session,
+        // invoking a model, starting an auth flow or accepting tool requests.
+        for(int id=1;id<=2;id++){
+            var request=id==1?Json(new{jsonrpc="2.0",id,method="initialize",@params=new{
+                protocolVersion=1,clientCapabilities=new{},clientInfo=new{name="Qrow",version=Updates.Display}}})
+                :Json(new{jsonrpc="2.0",id,method="_x.ai/billing",@params=new{}});
+            await output.WriteLineAsync(request);await output.FlushAsync();
+            object data=null;
+            for(int i=0;i<32;i++){
+                var line=await input.ReadLineAsync();
+                if(line==null||line.Length>1048576)break;
+                var msg=Parse(line);
+                if(Str(msg,"jsonrpc")!="2.0"||Get(msg,"method")!=null||Num(msg,"id")!=id)continue;
+                var error=Get(msg,"error");
+                if(error!=null){
+                    var code=Num(error,"code");
+                    status.note=code==-32000&&Str(error,"message").IndexOf("authentication required",StringComparison.OrdinalIgnoreCase)>=0?
+                        "需登录 Grok CLI":code==-32601?"客户端不支持用量查询":
+                        code==429?RateLimited:Error(Str(error,"message"));
+                    return null;
+                }
+                data=Get(msg,"result");break;
+            }
+            if(data==null||id==1&&Num(data,"protocolVersion")!=1){
+                status.note="未提供额度";return null;
+            }
+            if(id==2)return Json(data);
+        }
+        return null;
+    }
+    static async Task<string> Run(Process child,bool codex,Provider p,bool grokAgent=false){
         var errors=child.StandardError.ReadToEndAsync();
+        if(grokAgent)return await GrokBilling(child.StandardOutput,child.StandardInput,p);
         if(codex)return await Rpc(child);
         if(p.id==2)return await ClaudeControl(child,p);
         child.StandardInput.Close();
@@ -751,8 +842,12 @@ internal static partial class Readers {
         if(before.accountKey!=""&&before.accountKey==after.accountKey){
             p.account=before.account;p.accountKey=before.accountKey;
             if(p.plan==""&&before.plan==after.plan)p.plan=before.plan;
-            if(p.note=="未提供额度"&&p.plan=="Free")p.note="未订阅";
+            if(p.id!=2&&p.note=="未提供额度"&&p.plan=="Free")p.note="未订阅";
+        }else if(p.id==2&&!p.HasValue()&&p.accountKey==""&&before.accountKey==""&&after.accountKey==""&&
+            before.signedIn==true&&after.signedIn==true&&before.plan==after.plan&&p.plan==""){
+            p.plan=before.plan;
         }
+        ClaudeStatus(p);
     }
     static async Task Identify(ProcessStartInfo psi,Provider p){
         try{
@@ -782,7 +877,12 @@ internal static partial class Readers {
         var help=await Metadata(psi,node?"\""+entry+"\" --help":"--help",8000);
         if(help==null||help.Item1!=0)return false;
         string text=help.Item2+"\n"+help.Item3;
-        if(!Advertises(text,id))return false;
+        if(id==6&&Regex.IsMatch(text,@"(?m)^\s+agent\s+")){
+            var sub=await Metadata(psi,"agent --help",4000);
+            if(sub!=null&&sub.Item1==0&&Regex.IsMatch(sub.Item2+"\n"+sub.Item3,@"(?m)^\s+stdio\s+")&&
+                (sub.Item2+sub.Item3).Contains("--no-leader"))grokAgents[entry]=modified;
+        }
+        if(!Advertises(text,id)&&!(id==6&&grokAgents.TryGetValue(entry,out var when)&&when==modified))return false;
         if(id==1&&Regex.IsMatch(text,@"(?m)^\s+acp\s+"))agyAcp[entry]=modified;
         if(AdvertisesAccount(id,text,false)){
             try{
@@ -847,6 +947,10 @@ internal static partial class Readers {
                 psi.EnvironmentVariables["DISABLE_AUTOUPDATER"]="1";
                 psi.EnvironmentVariables["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]="1";
             }
+            if(p.id==6){
+                foreach(string key in psi.EnvironmentVariables.Keys.Cast<string>().Where(k=>k.StartsWith("GROK_",StringComparison.OrdinalIgnoreCase)&&
+                    !k.Equals("GROK_HOME",StringComparison.OrdinalIgnoreCase)).ToArray())psi.EnvironmentVariables.Remove(key);
+            }
             if(profile==null){
                 if(!ConfigureProfile(psi,p.id)){p.note="无法确认账号目录";return;}
             }else{
@@ -857,6 +961,8 @@ internal static partial class Readers {
                 if(p.id==2)psi.WorkingDirectory=profile;
             }
             if(!await Supports(psi,p.id)){p.note="当前客户端未提供此查询方式";return;}
+            bool grokAgent=p.id==6&&grokAgents.TryGetValue(path,out var modified)&&modified==File.GetLastWriteTimeUtc(path);
+            if(grokAgent)psi.Arguments=GrokAgent;
             Provider before=null;
             if(p.id==1||p.id==2){
                 before=new Provider(p.id,p.name,p.via,p.detected);
@@ -872,7 +978,7 @@ internal static partial class Readers {
             // Keep any late error response from changing an already timed-out result.
             var status=new Provider(p.id,p.name,p.via,p.detected);
                 try{
-                    var pending=Run(child,p.id==0,status);
+                    var pending=Run(child,p.id==0,status,grokAgent);
                     // Google usage can take over 25 seconds even on a successful direct CLI call.
                     if(await Task.WhenAny(pending,Task.Delay(timeoutMs))!=pending){
                         p.note="查询超时，请稍后重试";
@@ -882,16 +988,34 @@ internal static partial class Readers {
                     }
                     string output=await pending;
                     if(status.note!="")p.note=status.note;
-                    if(output!=null&&output.Length<1048576)parse(p,output);
+                    if(p.id==2&&status.note!=ChangedAccount){
+                        p.account=status.account;p.accountKey=status.accountKey;p.plan=status.plan;
+                    }
+                    if(output!=null&&output.Length<1048576&&status.note!=ChangedAccount)parse(p,output);
                     drain=p.id==1&&p.HasValue();
                 }finally{
                     if(drain)_=Task.Run(()=>Finish(child,4000));
                     else Finish(child,350);
                 }
+            if(grokAgent&&p.note=="客户端不支持用量查询"){
+                var help=await Metadata(psi,"--help",4000);
+                if(help!=null&&help.Item1==0&&Advertises(help.Item2+"\n"+help.Item3,6)){
+                    psi.Arguments=args;
+                    var fallback=Process.Start(psi);
+                    try{
+                        var pending=Run(fallback,false,p);
+                        if(await Task.WhenAny(pending,Task.Delay(10000))!=pending){
+                            p.note="查询超时，请稍后重试";return;
+                        }
+                        var output=await pending;
+                        if(output!=null&&output.Length<1048576){p.note="";parse(p,output);}
+                    }finally{Finish(fallback,350);}
+                }
+            }
             if(before!=null){
                 var label=tier==null?"":await tier;
                 var after=new Provider(p.id,p.name,p.via,p.detected);
-                if(before.accountKey!=""&&p.note!="未登录"&&p.note!=RateLimited)await Identify(psi,after);
+                if((before.accountKey!=""||p.id==2&&before.plan!="")&&p.note!="未登录"&&p.note!=RateLimited)await Identify(psi,after);
                 ConfirmIdentity(p,before,after);
                 if(p.id==1&&p.accountKey!=""&&p.accountKey==before.accountKey&&p.accountKey==after.accountKey){
                     if(p.plan!="")agyPlans[p.accountKey]=p.plan;
@@ -906,7 +1030,7 @@ internal static partial class Readers {
                     if(accounts?.Item1==0)GithubAccounts(p,accounts.Item2);
                 }catch{} // Optional local metadata, no token access or account switching.
             }
-            if(p.rows.Count==0&&p.note=="")p.note="未提供额度";
+            if(!p.HasValue()&&p.note=="")p.note="未提供额度";
             }
         }catch(InvalidDataException){p.note="组件校验失败，请重新获取官方组件";}
         catch(Exception){p.note="读取失败，请检查客户端版本及登录状态";}
@@ -997,14 +1121,13 @@ internal static partial class Readers {
         await ReadExtras(p,d.ClaudeCli,control,ClaudeUsage);
     }
     static Dictionary<int,Provider> Sources(Detection d){
-        // ID 5 is retired. IDs are stable across installs, never array positions.
+        // IDs 4 (Cursor) and 5 (Gemini) are retired. IDs are stable across installs, never array positions.
         return new[]{
             new Provider(0,"Codex","Codex",d.Codex!=null,d.Codex==null?"未安装额度查询组件":"","https://openai.com/codex/"),
             GoogleProvider(d),
             new Provider(2,"Claude","Claude",d.Claude||d.ClaudeCli!=null,d.ClaudeCli==null?"未安装额度查询组件":"","https://code.claude.com/docs/en/setup"),
             new Provider(3,"Copilot","GitHub",d.Gh!=null||d.Copilot,d.Gh==null?"未安装额度查询组件":"","https://cli.github.com/"),
-            new Provider(4,"Cursor","Cursor",d.Cursor,d.Cursor?"暂不支持额度查询":"未安装","https://cursor.com/download"),
-            new Provider(6,"Grok Build","Grok Build",d.Grok!=null||d.GrokBot,d.Grok==null?"未安装额度查询组件":"","https://docs.grok.com/build/agents-window/help/getting-started/install"),
+            new Provider(6,"Grok","Grok",d.Grok!=null||d.GrokBot||d.Cursor,d.Grok==null?"未安装额度查询组件":"","https://docs.grok.com/build/agents-window/help/getting-started/install"),
             new Provider(7,"DeepSeek","API 余额",false,"未连接","https://platform.deepseek.com/"),
             Plan(8,"Kimi Code",d.KimiDesktop),
             Plan(9,"智谱 ZCode",d.ZCodeDesktop),
@@ -1032,9 +1155,8 @@ internal static partial class Readers {
         var all=Sources(d);
         // Expose only finished providers to the UI. Do not share rows still being mutated.
         var preview=all.Values.Select(p=>new Provider(p.id,p.name,p.via,p.detected,p.note==""?"正在查询…":p.note,p.action){pending=true}).ToDictionary(p=>p.id);
-        var tasks=all.Values.Where(p=>p.id!=4).ToDictionary(p=>p.id,
+        var tasks=all.Values.ToDictionary(p=>p.id,
             p=>p.id==1?google:Task.Run(()=>ReadSource(p,d)));
-        foreach(var p in all.Values)if(!tasks.ContainsKey(p.id))preview[p.id]=p;
         if(d.Agy!=null){
             preview[1].starting=true;
             progress?.Report(preview.OrderBy(k=>k.Key).Select(k=>k.Value).ToArray());

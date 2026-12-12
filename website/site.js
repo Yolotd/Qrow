@@ -4,7 +4,7 @@ const services = [
  ['Antigravity','antigravity-color','Gemini',[['5 小时',88,'2 小时 18 分钟'],['每周',64,'2 天 6 小时'],['5 小时',52,'46 分钟','Claude 与 GPT']]],
  ['Claude','claude-color','Max',[['5 小时',16,'32 分钟'],['每周',43,'1 天 5 小时']]],
  ['DeepSeek','deepseek-color','余额',[]],
- ['GitHub Copilot','githubcopilot'],['Grok Build','grok'],['Kimi Code','kimi-color'],['智谱 ZCode','zhipu-color'],['MiniMax Code','minimax-color'],['Cursor','cursor']
+ ['GitHub Copilot','githubcopilot'],['Grok','grok'],['Kimi Code','kimi-color'],['智谱 ZCode','zhipu-color'],['MiniMax Code','minimax-color']
 ]
 const get = q=>document.querySelector(q)
 const el = id => document.getElementById(id)
@@ -147,11 +147,10 @@ const notes=[
  '在 Claude Code 登录。只有官方客户端返回有效额度窗口时才显示读数。',
  '在「我的 AI」中授权 DeepSeek。人民币和美元余额分别显示，切换到「已用」也保留原金额。',
  '需要在 GitHub CLI 登录。账号权限或计费方式可能影响可用读数。',
- '需要已登录且支持用量查询的 Grok Build CLI。只登录桌面客户端可能无法查询。',
+ 'Grok Build（原 Cursor）、Grok Bot 和 CLI 共用一个入口。查询需要官方 Grok CLI 登录。',
  '在「我的 AI」选择 Kimi Code，打开本机授权，按订阅地区配置查询密钥。',
  '在「我的 AI」中选择智谱，按套餐所属地区授权 BigModel 或 Z.ai。',
- '在「我的 AI」选择 MiniMax，按订阅地区授权套餐查询。',
- 'Qrow 可以检测 Cursor 是否安装，暂时无法获取订阅额度。'
+ '在「我的 AI」选择 MiniMax，按订阅地区授权套餐查询。'
 ]
 const guide=el('guide')
 let anchor=null,motion

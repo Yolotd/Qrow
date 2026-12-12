@@ -167,6 +167,20 @@ class Probe {
         Readers.GithubAccounts(copilot,Readers.Json(new[]{new{login="changed",active=true,state="success"}}));
         Check(!copilot.HasValue()&&copilot.account==""&&copilot.plan==""&&copilot.otherAccounts.Count==0);
 
+        string Reply(int id,object result)=>Readers.Json(new{jsonrpc="2.0",id,result});
+        var init=Reply(1,new{protocolVersion=1})+"\n";
+        var billing=new{subscriptionTier="Free",config=new{creditUsagePercent=0,isUnifiedBillingUser=true,
+            currentPeriod=new{periodType="WEEKLY",end=utc},prepaidBalance=new{val=0}}};
+        var status=new Provider(6,"Grok","",true);
+        var sent=new System.IO.StringWriter();
+        var reply=Readers.GrokBilling(new System.IO.StringReader(init+Reply(2,billing)),sent,status).GetAwaiter().GetResult();
+        Readers.GrokUsage(status,reply);
+        Primary(status,"Free","每周",100,reset);
+        Check(status.rows.Count==1&&sent.ToString().Contains("_x.ai/billing")&&!sent.ToString().Contains("prompt"));
+        var authError=Readers.Json(new{jsonrpc="2.0",id=2,error=new{code=-32000,message="Authentication required"}});
+        Check(Readers.GrokBilling(new System.IO.StringReader(init+authError),sent,status).GetAwaiter().GetResult()==null&&status.note=="需登录 Grok CLI");
+        var emptyPlan=Read(6,Readers.GrokUsage,new{subscriptionTier="Premium",config=new{isUnifiedBillingUser=true}});
+        Check(emptyPlan.plan=="Premium"&&!emptyPlan.HasValue());
         var grok=Read(6,Readers.GrokUsage,new{billing_config=new{plan_name="SuperGrok Heavy",credit_usage_percent=100,
             current_period=new{period_type="USAGE_PERIOD_TYPE_WEEKLY",end=offset}}});
         Primary(grok,"SuperGrok Heavy","每周",0,reset);
@@ -256,6 +270,37 @@ class Probe {
         Readers.ClaudeAuth(claude,@"{""loggedIn"":true,""authMethod"":""oauth_token""}",0);
         Readers.ClaudeUsage(claude,@"{""rate_limits_available"":false,""subscription_type"":null,""session"":{""total_cost_usd"":1.4}}");
         Check(claude.signedIn==true&&claude.note=="未提供额度"&&!claude.HasValue()&&claude.plan=="");
+        Readers.ClaudeStatus(claude);
+        Check(claude.note=="套餐未知"&&claude.plan==""&&!claude.HasValue());
+        foreach(var explicitFree in new[]{@"{""subscription_type"":""none""}",@"{""account"":{""subscriptionType"":""free""}}",
+            @"{""is_subscribed"":false}",@"{""subscriptionType"":""not_subscribed""}"}){
+            var unregistered=new Provider(2,"Claude","",true);
+            Readers.ClaudeUsage(unregistered,explicitFree);
+            Check(unregistered.note=="未订阅"&&!unregistered.HasValue());
+        }
+        foreach(var name in new[]{"Pro","Max","Ultra","Team","Enterprise"}){
+            var named=new Provider(2,"Claude","",true);
+            Readers.ClaudeUsage(named,Readers.Json(new{subscriptionType=name,rate_limits_available=false}));
+            Readers.ClaudeStatus(named);
+            Check(named.plan==name&&named.note=="未提供额度"&&!named.HasValue());
+        }
+        var conflicting=new Provider(2,"Claude","",true);
+        Readers.ClaudeUsage(conflicting,Readers.Json(new{subscriptionType="pro",account=new{subscription_type="free"}}));
+        Check(conflicting.plan==""&&conflicting.note.Contains("变化"));
+        var unknown=new Provider(2,"Claude","",true){signedIn=true};
+        Readers.ClaudeUsage(unknown,Readers.Json(new{isSubscribed="false",subscriptionType="unrecognized",rateLimitsAvailable=false}));
+        Readers.ClaudeStatus(unknown);
+        Check(unknown.note=="套餐未知");
+        var source=new Provider(2,"Claude","",true){signedIn=true,plan="Free"};
+        var result=new Provider(2,"Claude","",true,"未提供额度"){signedIn=true};
+        Readers.ConfirmIdentity(result,source,source);
+        Check(result.note=="未订阅");
+        var response=Readers.Json(new{type="control_response",response=new{request_id="qrow-init",subtype="success",
+            response=new{account=new{subscriptionType="ultra"},commands=new[]{"ignore"}}}});
+        var writer=new System.IO.StringWriter();
+        var account=Readers.ClaudeMetadata(new System.IO.StringReader(response),writer).GetAwaiter().GetResult();
+        Check(Readers.Json(account)==@"{""subscriptionType"":""ultra""}"&&!writer.ToString().Contains("prompt"));
+        Check(Readers.ClaudeMetadata(new System.IO.StringReader(response.Replace("qrow-init","other")),writer).GetAwaiter().GetResult()==null);
         var free=new Provider(2,"Claude","Claude",true);
         Readers.ClaudeAuth(free,@"{""loggedIn"":true,""email"":""tester@example.invalid"",""subscriptionType"":""free""}",0);
         Readers.ClaudeUsage(free,@"{""rate_limits_available"":false}");
@@ -315,6 +360,17 @@ class Probe {
     }
     static void Main(string[] args){
         Console.OutputEncoding=Encoding.UTF8;
+        if(args.Contains("--grok")){
+            var g=Readers.SingleAccountSource(6).GetAwaiter().GetResult();
+            Console.WriteLine("Grok detected="+g.detected+" planPresent="+(g.plan!="")+" windows="+g.rows.Count+" status="+g.note);
+            return;
+        }
+        if(args.Contains("--claude")){
+            var c=Readers.SingleAccountSource(2).GetAwaiter().GetResult();
+            Console.WriteLine("Claude authenticated="+c.authenticated+" masked="+(c.account!="")+
+                " planPresent="+(c.plan!="")+" windows="+c.rows.Count+" status="+c.note);
+            return;
+        }
         if(args.Contains("--codex")){
             var c=new Provider(0,"Codex","",true);
             Readers.ReadCodex(c,new Detection()).GetAwaiter().GetResult();

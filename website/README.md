@@ -12,7 +12,7 @@ pwsh -NoProfile -File website/build.ps1
 
 每次重建安装器后都需重新执行。脚本将网页、允许清单里的图标及许可、当前 `dist/Qrow-Setup.exe` 复制到 `website/public/`，验证安装包 SHA-256 一致。网站不需要 Node.js 运行时。交付前检查 public 目录中没有额外文件。构建不发布、不上传任何内容。
 
-已安装 Playwright 与 Microsoft Edge 的环境可运行 `node website/check.cjs` 检查构建后页面。验证宽度 320、390、768、1024、1366 和 1440 像素，覆盖任务栏、面板切换、明暗主题、10 个平台的接入说明、键盘收起、折叠问答、静态图标和下载目标。测试截图只写到 `website/screenshots/`。
+已安装 Playwright 与 Microsoft Edge 的环境可运行 `node website/check.cjs` 检查构建后页面。验证宽度 320、390、768、1024、1366 和 1440 像素，覆盖任务栏、面板切换、明暗主题、9 个平台的接入说明、键盘收起、折叠问答、静态图标和下载目标。测试截图只写到 `website/screenshots/`。
 
 ## 设计参考
 

@@ -113,6 +113,21 @@ class PrivacyTests {
             limits=new[]{new{window=new{duration=300,timeUnit="TIME_UNIT_MINUTE"},detail=new{limit="100",remaining="20",resetTime=reset}}}});
         Assert(legacy.plan=="Allegretto"&&legacy.Primary().left==20&&legacy.rows.Count==2&&legacy.Primary().reset==at,"Kimi legacy count response");
         Assert(!Sample(8,new{usages=new{limit_5h=new{reset_at=reset}}}).HasValue(),"missing Kimi ratio");
+        var free=Sample(8,new{data=new{kind="ok",user=new{membership=new{level="LEVEL_FREE"}},quota=new{}}});
+        Assert(free.plan=="Free"&&!free.HasValue()&&free.note=="未提供额度","explicit Kimi free tier without usage");
+        var freeCount=Sample(8,new{user_level_name="Free",usage=new{limit="100",remaining="20",resetTime=reset}});
+        Assert(freeCount.plan=="Free"&&freeCount.Primary().period=="当前周期"&&freeCount.Primary().left==20,"free pool has no verified duration");
+        var bareCount=Sample(8,new{usage=new{limit="100",remaining="100",resetTime=reset}});
+        Assert(bareCount.plan==""&&bareCount.Primary().period=="当前周期"&&bareCount.Primary().left==100,"Kimi count alone cannot identify tier or duration");
+        Assert(Sample(8,new{user_level_name="Adagio"}).plan=="Free","Kimi Adagio");
+        foreach(var tier in new[]{"Go","Plus","Pro","Andante","Moderato","Allegretto","Allegro","Vivace"})
+            Assert(Sample(8,new{user=new{membership=new{name=tier}}}).plan==tier,"Kimi named membership "+tier);
+        var freeRatio=Sample(8,new{user=new{userLevelName="Free"},data=new{kind="ok",quota=new{usages=new{limit5h=new{usedRatio=1}}}}});
+        Assert(freeRatio.plan=="Free"&&freeRatio.Primary().period=="5 小时"&&freeRatio.Primary().left==0,"free Kimi with explicit depleted window");
+        foreach(var level in new[]{"LEVEL_BASIC","LEVEL_TRIAL","unknown",""}){
+            var noTier=Sample(8,new{user=new{membership=new{level}},totalQuota=new{limit="100",remaining="100"}});
+            Assert(noTier.plan==""&&!noTier.HasValue(),"ambiguous Kimi membership");
+        }
         var zai=Sample(9,new{code=200,success=true,data=new{level="lite",limits=new object[]{
             new{type="CREDIT_LIMIT",unit=3,number=5,usage=2000,currentValue=2005,remaining=0,percentage=100,nextResetTime=at*1000},
             new{type="CREDIT_LIMIT",unit=6,number=1,percentage=20},
@@ -125,6 +140,15 @@ class PrivacyTests {
                 current_weekly_remaining_percent=40,weekly_end_time=(at+86400)*1000}}});
         Assert(mm.rows.Count==2&&mm.Primary().left==80&&mm.Primary().reset==at&&mm.rows.Last().reset==at+86400,"MiniMax percent-only intervals");
         Assert(!Sample(10,new{base_resp=new{status_code=1004},model_remains=new[]{new{current_interval_remaining_percent=100}}}).HasValue(),"MiniMax rejected authorization");
+        Assert(mm.credits==""&&Sample(10,new{available_amount="12.30"}).credits=="","wallet or percentages misread as credits");
+        var zeroCredit=Sample(10,new{op_credit_summary=new{total_remaining_amount="0"}});
+        Assert(zeroCredit.HasValue()&&zeroCredit.credits=="0"&&zeroCredit.rows.Count==0&&zeroCredit.note=="","explicit credit-only response");
+        string Credits(object o)=>Readers.MiniMaxCreditTotal(Readers.Json(o));
+        Assert(Credits(new{op_credit_summary=new{total_remaining_amount="25.125",free_remaining_amount="20.125",purchased_remaining_amount="5"}})=="25.125","credit total precision");
+        Assert(Credits(new{op_credit_summary=new{total_remaining_amount="0"}})=="0","explicit zero credits");
+        Assert(Credits(new{op_credit_summary=new{purchased_remaining_amount="5",free_remaining_amount="10"},available_amount="20"})=="","inferred credit total");
+        Assert(Credits(new{op_credit_summary=new{total_remaining_amount="17%"}})==""&&
+            Credits(new{success=false,op_credit_summary=new{total_remaining_amount="17"}})=="","invalid credit total");
         Console.WriteLine("API field checks PASS: DeepSeek exact money, Kimi legacy and ratio, GLM/Z.ai credits and MCP, MiniMax resets");
     }
     static void Main(){

@@ -9,8 +9,16 @@
 - [Codex App Server](https://learn.chatgpt.com/docs/app-server) 通过 `account/read` 核对登录和套餐，`account/rateLimits/read` 查询额度，优先使用 `rateLimitsByLimitId.codex`。缺少用量字段、账号发生变化或套餐冲突时不显示未经核实的百分比。仅在识别到主额度时显示其余分组。额外尝试本机接口定义中的 `accountSession/list`，旧版不支持时仅显示当前账号。未激活会话没有独立额度查询参数，不代用户切换。使用自定义本机 `CODEX_HOME` 时优先查询该目录，默认目录独立展示，其他 Windows 用户的目录不参与扫描。
 - [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 通过 `agy usage --json` 获取模型组及窗口。仅处理成功、零轮次的 usage 数据。通过 `agy login --status` 在查询前后核对账号。套餐名参考 [agy-cli 的 ACP 字段说明](https://github.com/magpie-community/plugins/blob/main/packages/agy-cli/usage.mjs#L450)，在支持 ACP 时初始化空会话，读取 `_meta.antigravity.tier`。不发送提示词。每次启动同一账号首次失败后，至少 30 分钟后最多再试一次，官方客户端可能保留空会话记录。
 - [GitHub CLI](https://cli.github.com/) 使用已登录的 github.com 账号分别查询 Copilot 的高级请求、对话与补全额度。企业权限、计费变更或额度上限缺失会使比例不可用。Microsoft Copilot 不等同 GitHub Copilot。
-- [Claude Code](https://code.claude.com/docs/en/statusline) 尝试实验性的 `get_usage` 控制请求，识别 5 小时、每周和模型窗口。若返回 `rate_limits_available=false`，显示原因。保持原有状态栏配置。商店版 Claude 只做安装检测。Cursor 需专门的订阅授权，当前不从编辑器提取会话。[Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs) 在命令可用时执行 `grok usage --json`，兼容已知的新旧计费字段。仅返回交互查询提示时不继续操作。Google 只查询 Antigravity。DeepSeek 的[余额接口](https://api-docs.deepseek.com/api/get-user-balance/)按币种计价，不作为时间窗口。
+- [Claude Code](https://code.claude.com/docs/en/statusline) 尝试实验性的 `get_usage` 控制请求，识别 5 小时、每周和模型窗口。用量响应缺少套餐时，额外核对同一进程的初始化账号元数据。只有明确的免费或无订阅信号才标记「未订阅」。空套餐字段或 `rate_limits_available=false` 不能确定订阅状态。保持原有状态栏配置。商店版 Claude 只做安装检测。[Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs) 在已签名命令支持时通过本机标准输入输出查询 `_x.ai/billing`，兼容 `grok usage --json`。只读取账单，不启动聊天。Google 只查询 Antigravity。DeepSeek 的[余额接口](https://api-docs.deepseek.com/api/get-user-balance/)按币种计价，不作为时间窗口。
 - 登录失效、接口不支持或超时会在「我的 AI」显示原因。界面自动显示 5 小时额度，其次每周，再回退到其他可用周期。有多个 5 小时窗口时优先 Gemini，否则按提供方顺序。多平台不会把不同来源的余额相加。
+
+## Grok 的共享额度
+
+[Cursor 已更名](https://forum.cursor.com/t/cursor-is-now-grok-build/179623)。Grok Build、Bot 和 CLI 在 Qrow 中只有一个入口，数据来自当前 Grok CLI 账号的单次账单响应。[新套餐](https://docs.grok.com/build/agents-window/help/models-and-usage/usage-limits)可共享第一方模型周额度，[旧套餐](https://docs.grok.com/build/agents-window/account/pricing/legacy-cursor-plans)可能保留月额度。未将网页、桌面和 CLI 的登录视为同一账号，也不合并独立消费。官方登录需要明确确认，可能替换 CLI 账号。查询协议随客户端版本变化。
+
+## 套餐名和积分
+
+Kimi 兼容明确的 Free 和 LEVEL_FREE 字段，参照[公开响应样例](https://github.com/steipete/CodexBar/pull/4700)。对不明确的等级不猜套餐。MiniMax 的[官方 SDK](https://github.com/MiniMax-AI/cli/blob/main/SDK.md#L184-L195)区分套餐用量和钱包。[第三方样例](https://github.com/JeffTsuiCUG/dsh-connect-minimaxcode/blob/main/README.en.md#L238-L266)另有会员积分总额。Qrow 仅在已授权的响应明确返回该总额时展示，当前只有样例验证。未接入第三方样例中的非公开查询，不使用客户端登录凭据。
 
 ## DeepSeek 余额
 
@@ -36,7 +44,7 @@
 |[MiniMax 海外](https://platform.minimax.io/subscribe/token-plan)|`海外`|https://api.minimax.io/v1/token_plan/remains|
 
 - 两地可同时启用，首页每个平台仍显示一行。详情按地区分组。一个地区失败时，另一个仍可显示。查询拒绝重定向，失败后不会换区尝试。若同一平台两地密钥相同，暂停该平台查询。
-- Kimi 解析新旧结构的小时、周及月总池。智谱与 Z.ai 使用周期字段，MCP 单列。团队套餐尚未验证。
+- Kimi 按[官方会员权益](https://www.kimi.com/code/docs/kimi-code/membership.html)区分新旧套餐，解析实际返回的小时、周及月总池。仅有无周期的 usage 时显示当前周期，不推断为每周或 Free。智谱与 Z.ai 使用周期字段，MCP 单列。团队套餐尚未验证。
 - MiniMax 优先使用分区授权。两地都没授权时，可选用本机官方 CLI。npm 脚本和独立 mmx 的来源无法仅靠签名确认，默认不执行。只有在确认安装来源和 PATH 均可信后，将当前用户变量 `AIQUOTA_TRUST_MMX_CLI` 设为 `1` 才会尝试 `mmx quota show --output json`。仅读取明确的剩余比例，跳过含义不明的计数和无限量。地区地址参考 [MiniMax 官方 CLI](https://github.com/MiniMax-AI/cli/blob/95de8fee916b1f1ae1d96069b31b9d7be05ed391/src/client/endpoints.ts)。
 - 检测依据是可用命令及实际响应字段。部分接口兼容性未经服务商承诺。阿里云百炼、火山方舟和百度千帆尚未接入。
 

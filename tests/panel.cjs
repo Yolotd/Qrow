@@ -2,7 +2,7 @@
 const {chromium}=require('playwright');
 const path=require('node:path'),assert=require('node:assert/strict');
 const {pathToFileURL}=require('node:url');
-const names=['Codex','Antigravity','Claude','Copilot','Cursor',null,'Grok Build','DeepSeek','Kimi Code','智谱 ZCode','MiniMax Code'];
+const names=['Codex','Antigravity','Claude','Copilot',null,null,'Grok','DeepSeek','Kimi Code','智谱 ZCode','MiniMax Code'];
 const sample=(key,group,period,left)=>({key,group,period,left,reset:null});
 const items=names.map((name,id)=>({id,name,via:'测试客户端',detected:true,note:'',plan:'',regions:[],rows:[]}));
 items[0].rows=[sample('week','Pro','每周',85)];
@@ -10,7 +10,7 @@ items[1].rows=[sample('gemini-5h','Gemini','5 小时',90),sample('gemini-weekly'
 items[9].rows=[sample('cn','智谱 BigModel','每周',51),sample('global','Z.ai 海外','5 小时',80)];
 
 items[7].balances=[{currency:'CNY',amount:'12.30'},{currency:'USD',amount:'0.001541'}];
-items.splice(5,1);
+items.splice(4,2);
 const payload={items,busy:false,time:Math.floor(Date.now()/1000),dark:false,used:false,strip:true,interval:5,width:0,motion:true,hidden:[]};
 const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.name,'每月',60)]});
 (async()=>{
@@ -48,7 +48,23 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  }
  await click('windows:3');assert.match(await page.locator('.accountLine').innerText(),/Free/);
  await click('home');await click('all');assert.match(await el('info:3').innerText(),/Free/);
- await click('home');
+ const claudeState=async fields=>inject({...payload,items:items.map(q=>q.id!==2?q:{...q,via:'Claude',authenticated:true,...fields})})
+ for(const [plan,note,label] of [['Free','未订阅','未订阅'],['','套餐未知','套餐未知'],['Ultra','未提供额度','Ultra']]){
+   await claudeState({plan,note})
+   assert.equal(await el('info:2').locator('.providerName small').textContent(),label)
+   await click('info:2')
+   const copy=await page.locator('.connection').innerText()
+   assert.ok(copy.includes(label)&&!copy.includes('Free'))
+   if(label!=='未订阅')assert.ok(!copy.includes('未订阅'))
+   await click('back')
+ }
+ await claudeState({account:'te•••r@example.invalid',plan:'Free',note:'未订阅'})
+ assert.match(await el('info:2').innerText(),/未订阅 · te/)
+ await claudeState({authenticated:false,note:'未登录'})
+ assert.equal(await el('info:2').locator('.providerName small').textContent(),'未登录')
+ await click('home')
+ await claudeState({plan:'Pro',rows:[sample('session','Claude','5 小时',0)]})
+ assert.equal(await el('windows:2').locator('.value').textContent(),'0%')
  await inject({...payload,busy:true,items:items.map(p=>p.id===1?{...p,rows:[],starting:true,pending:true}:p)});
  assert.match(await el('windows:1').innerText(),/读取中/);
  assert.equal(await el('windows:1').locator('.value').count(),0);
@@ -78,10 +94,26 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.equal(await el('add:5').count(),0);await click('add:1');await sent('guide:1');
  assert.equal(await el('add:4').count(),0);
  await click('back');
- for(const id of [2,4,6]){
+ for(const id of [2,6]){
     await click('info:'+id);await click('usagePage');await sent('usagePage:'+id);await click('back')
  }
  await click('home');
+ await inject({...payload,items:items.map(q=>q.id===6?{...q,note:'需登录 Grok CLI'}:q)})
+ await click('all');await click('info:6');await click('addHere')
+ assert.match(await page.locator('.release').innerText(),/更新 Grok CLI/)
+ await click('back');assert.equal(await page.evaluate(()=>messages.includes('addAccount:6')),false)
+ await click('addHere');await click('addAccount');await sent('addAccount:6');await click('home')
+ const families={...payload,items:items.map(q=>q.id===6?{...q,plan:'Free',rows:[sample('grok-credits','Grok','每周',100)]}:q.id===8?{...q,plan:'Free',note:'未提供额度'}:q.id===10?{...q,credits:'0'}:q)}
+ await inject(families)
+ assert.equal(await el('windows:4').count(),0)
+ assert.equal(await page.locator('[data-act="windows:6"]').count(),1)
+ assert.match(await el('windows:6').innerText(),/Grok/)
+ assert.equal(await el('windows:6').locator('.value').textContent(),'100%')
+ assert.match(await el('windows:10').innerText(),/0 积分/)
+ await click('windows:10');assert.match(await page.locator('.funds').innerText(),/剩余积分/);await click('home')
+ await click('all');assert.equal(await el('info:4').count(),0)
+ assert.equal(await el('info:8').locator('.providerName small').textContent(),'Free')
+ await click('home')
  const solo={...payload,items:items.map((q,i)=>i?{...q,rows:[],balances:[]}:q)};
  await inject(solo);await click('windows:0');
  assert.equal(await page.locator('.stage').evaluate(el=>getComputedStyle(el).backgroundImage),'none');
@@ -183,7 +215,7 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.equal(await page.locator('.data .rail,.data .mode').count(),0);
  await click('home');
  await click('theme');assert.equal(await page.locator('html.dark').count(),1);
- await click('all');await click('info:1');await click('back');assert.equal(await page.locator('.device').count(),10);
+ await click('all');await click('info:1');await click('back');assert.equal(await page.locator('.device').count(),9);
  await click('visible:1');await sent('visible:1:0');await click('home');
  assert.equal(await el('windows:1').count(),0);
  await click('all');await click('visible:1');await sent('visible:1:1');

@@ -5,9 +5,11 @@ $pkg=Join-Path $PSScriptRoot '../dist/Qrow-Setup.exe'
 if(!(Test-Path -LiteralPath $pkg -PathType Leaf)){throw 'Build Qrow-Setup.exe first.'}
 $assetDir=Join-Path $dest 'assets'
 New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
-$retired=Join-Path $assetDir 'gemini-color.png'
+foreach($item in 'gemini-color.png','cursor.png'){
+$retired=Join-Path $assetDir $item
 if(Test-Path -LiteralPath $retired -PathType Leaf){Remove-Item -LiteralPath $retired}
-foreach($asset in 'app.png','codex-color.png','antigravity-color.png','claude-color.png','deepseek-color.png','githubcopilot.png','grok.png','kimi-color.png','zhipu-color.png','minimax-color.png','cursor.png','LICENSE-Lobe.txt'){
+}
+foreach($asset in 'app.png','codex-color.png','antigravity-color.png','claude-color.png','deepseek-color.png','githubcopilot.png','grok.png','kimi-color.png','zhipu-color.png','minimax-color.png','LICENSE-Lobe.txt'){
     Copy-Item -LiteralPath (Join-Path $src $asset) -Destination $assetDir
 }
 foreach($file in 'index.html','site.css','site.js','sky.svg','silk.svg'){
