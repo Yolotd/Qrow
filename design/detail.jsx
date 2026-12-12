@@ -124,7 +124,7 @@ function App(){
      {stale&&<div className="retry"><Icon n="warn"/>上次读数，查询超时<button onClick={refresh}>{busy?'重试中':'重试'}</button></div>}
      {[...new Set(p.rows.map(r=>r[0]))].map(group=><section key={group} className="block">
        {group&&<h3>{group}</h3>}
-       {p.rows.map((r,i)=>r[0]===group&&<div className={'periodrow '+(r===pick(p)?'primaryPeriod':'')} key={i}>
+       {p.rows.map((r,i)=>r[0]===group&&<div className="periodrow" key={i}>
         <span className="heading">{r[1]}额度<strong className={r[2]<=20?'low':''}>{stale?'≈ ':''}{percent(val(r))}</strong></span>
         <Rail value={val(r)} low={r[2]<=20} stale={stale}/>
         <span className="meta"><Icon n="clock"/>{stale?'等待重新连接':r[3]+'后重置'}</span>
