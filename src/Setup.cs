@@ -291,6 +291,12 @@ internal sealed class Setup:Form {
     static byte[] Digest(Stream stream){
         using(stream)using(var hash=SHA256.Create())return hash.ComputeHash(stream);
     }
+    static string PayloadName(ZipArchiveEntry entry){
+        string name=entry.Name;
+        if(name==""||name!=entry.FullName||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||
+           name.TrimEnd(' ','.')!=name)throw new InvalidDataException();
+        return name;
+    }
     // Stage on the same volume. The old host may still be running until
     // beforePublish has acknowledged the handoff. Publish Qrow.exe last.
     static bool InstallPayload(string target,Func<bool> beforePublish,Action finish){
@@ -306,9 +312,8 @@ internal sealed class Setup:Form {
             ValidateFolder(stage);
             using(var zip=new ZipArchive(UpdatePayload(),ZipArchiveMode.Read)){
                 foreach(var e in zip.Entries){
-                    string name=e.Name;
-                    if(name==""||name!=e.FullName||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||
-                       name.TrimEnd(' ','.')!=name||files.ContainsKey(name))throw new InvalidDataException();
+                    string name=PayloadName(e);
+                    if(files.ContainsKey(name))throw new InvalidDataException();
                     LocalData.Validate(Path.Combine(target,name));
                     string file=Path.Combine(stage,name);
                     cleanup.Add(file);
@@ -378,11 +383,74 @@ internal sealed class Setup:Form {
         return Shortcuts(target,menu,desk,true,createDesktop);
     }
     static string Uninstall(string target,string menu,string desk){
+        return UninstallPayload(target,menu,desk,null);
+    }
+    // Move only files named in the embedded payload. Keep both the shell
+    // links and the installation record until every move has succeeded.
+    static string UninstallPayload(string target,string menu,string desk,string store){
         ValidateFolder(target);
+        var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using(var zip=new ZipArchive(UpdatePayload(),ZipArchiveMode.Read))
+            foreach(var entry in zip.Entries)if(!names.Add(PayloadName(entry)))throw new InvalidDataException();
+        string executable=Path.Combine(target,"Qrow.exe");
+        LocalData.Validate(executable);
+        if(!names.Contains("Qrow.exe")||!File.Exists(executable))throw new InvalidDataException();
+        bool registered=false;
+        if(store!=null){
+            string record=Path.Combine(store,"install-dir.dat");
+            LocalData.Validate(record);
+            registered=File.Exists(record);
+            if(registered&&!String.Equals(LocalData.LoadInstallDir(store),target,StringComparison.OrdinalIgnoreCase))
+                throw new IOException();
+        }
+        string stage=Path.Combine(target,".qr-"+Path.GetRandomFileName());
+        if(Directory.Exists(stage))throw new IOException();
+        var moved=new Stack<string>();
+        Directory.CreateDirectory(stage);
+        try{
+            ValidateFolder(stage);
+            foreach(string name in names.OrderBy(n=>String.Equals(n,"Qrow.exe",StringComparison.OrdinalIgnoreCase))){
+                string source=Path.Combine(target,name);
+                LocalData.Validate(source);
+                FileAttributes attributes;
+                try{attributes=File.GetAttributes(source);}catch(FileNotFoundException){continue;}
+                if((attributes&(FileAttributes.Directory|FileAttributes.ReadOnly))!=0)throw new UnauthorizedAccessException();
+                // A shared-delete handle can allow rename while preventing
+                // subsequent cleanup. Refuse a busy file before moving it.
+                using(File.Open(source,FileMode.Open,FileAccess.Read,FileShare.None)){}
+                File.Move(source,Path.Combine(stage,name));
+                moved.Push(name);
+#if SETUP_UPDATE_TEST
+                if(name==interruptAfter)throw new IOException("Simulated interruption");
+#endif
+            }
+            if(registered)LocalData.SaveInstallDir(store,null);
+        }catch(Exception error){
+            bool restored=true;
+            foreach(string name in moved){
+                try{
+                    string backup=Path.Combine(stage,name);
+                    LocalData.Validate(backup);
+                    File.Move(backup,Path.Combine(target,name));
+                }catch{restored=false;}
+            }
+            if(!restored)throw new RestoreFailure(stage,error);
+            try{Directory.Delete(stage);}catch{}
+            throw;
+        }
         string warning=Shortcuts(target,menu,desk,false,false);
-        using(var zip=new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"),ZipArchiveMode.Read))
-            foreach(var entry in zip.Entries)if(entry.FullName==entry.Name)File.Delete(Path.Combine(target,entry.Name));
-        if(Directory.Exists(target)&&!Directory.EnumerateFileSystemEntries(target).Any())Directory.Delete(target);
+        // After commit, a new external lock must not turn an otherwise
+        // complete uninstall into a retry against an absent executable.
+        foreach(string name in moved){
+            try{
+                string file=Path.Combine(stage,name);
+                LocalData.Validate(file);
+                File.Delete(file);
+            }catch{}
+        }
+        try{Directory.Delete(stage);}
+        catch{return warning+Environment.NewLine+Locale.T("部分临时文件未清理。")+Environment.NewLine+stage;}
+        try{if(!Directory.EnumerateFileSystemEntries(target).Any())Directory.Delete(target);}catch{}
         return warning;
     }
     void Run(bool deleting){
@@ -395,8 +463,7 @@ internal sealed class Setup:Form {
             string menu=UserLink(Environment.SpecialFolder.Programs),desk=UserLink(Environment.SpecialFolder.DesktopDirectory);
             if(deleting){
                 status.Text=Locale.T("正在卸载…");
-                string warning=Uninstall(folder,menu,desk);
-                LocalData.SaveInstallDir(LocalData.Folder,null);
+                string warning=UninstallPayload(folder,menu,desk,LocalData.Folder);
                 MessageBox.Show(this,Locale.T("卸载完成。")+warning,"Qrow");
             }
             else{
@@ -556,11 +623,33 @@ internal sealed class Setup:Form {
            File.ReadAllText(dll)!="new dll"||File.ReadAllText(Path.Combine(target,"keep.txt"))!="keep"||
            LocalData.LoadInstallDir(store)!=target||Directory.GetDirectories(target).Length!=0)
             throw new Exception("Manual retry failed");
-        File.Delete(menu);
-        foreach(string name in new[]{"Qrow.exe",MockDll,"version.txt","added.txt","keep.txt"})File.Delete(Path.Combine(target,name));
-        LocalData.SaveInstallDir(store,null);
-        Directory.Delete(store);Directory.Delete(target);Directory.Delete(root);
         Console.WriteLine("Manual install PASS: locked DLL, interrupted write, corrupt write, locked record, new install, hashes, shortcuts, retry");
+        if(!Shortcut(target,desk,true))throw new Exception("Uninstall shortcut fixture failed");
+        var privateFile=Path.Combine(store,"keep.dat");
+        File.WriteAllText(privateFile,"private fixture");
+        expected=Snapshot(root);
+        foreach(string test in new[]{"locked DLL","locked exe","locked record","interrupted uninstall"}){
+            bool failed=false;
+            string locked=test=="locked DLL"?dll:test=="locked exe"?exe:test=="locked record"?record:null;
+            try{
+                interruptAfter=locked==null?"Qrow.exe":null;
+                // Allow reading the record so the failure occurs when committing
+                // its deletion, after all application files have been moved.
+                using(var hold=locked==null?null:File.Open(locked,FileMode.Open,FileAccess.Read,locked==record?FileShare.Read:FileShare.None))
+                    UninstallPayload(target,menu,desk,store);
+            }catch(RestoreFailure){throw;}
+            catch(IOException ex){failed=locked!=null||ex.Message=="Simulated interruption";}
+            catch(UnauthorizedAccessException)when(locked!=null){failed=true;}
+            finally{interruptAfter=null;}
+            if(!failed||!expected.SequenceEqual(Snapshot(root))||LocalData.LoadInstallDir(store)!=target||
+               Directory.GetDirectories(target).Length!=0)throw new Exception("Uninstall rollback failed: "+test);
+        }
+        if(UninstallPayload(target,menu,desk,store)!=""||File.Exists(menu)||File.Exists(desk)||File.Exists(record)||
+           File.ReadAllText(privateFile)!="private fixture"||File.ReadAllText(Path.Combine(target,"keep.txt"))!="keep"||
+           Directory.GetFileSystemEntries(target).Length!=1)throw new Exception("Uninstall retry failed");
+        File.Delete(privateFile);File.Delete(Path.Combine(target,"keep.txt"));
+        Directory.Delete(store);Directory.Delete(target);Directory.Delete(root);
+        Console.WriteLine("Uninstall PASS: locked DLL, EXE and record, interrupted uninstall, hashes, links, private data, retry");
     }
     static int TestUpdate(string[] args){
         string root=AppDomain.CurrentDomain.BaseDirectory;

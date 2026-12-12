@@ -23,7 +23,11 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{
    window.messages=[];
-   window.chrome.webview={postMessage:m=>messages.push(m),addEventListener:()=>{}};
+   window.chrome.webview={postMessage:m=>{
+     messages.push(m)
+     const frame=/^height:\d+:(\d+)$/.exec(m)
+     if(frame)setTimeout(()=>window.receive({kind:'heightAck',id:Number(frame[1])}),4)
+   },addEventListener:()=>{}};
  });
  await page.goto(pathToFileURL(path.resolve(__dirname,'../build/panel.html')).href);
  await page.waitForFunction(()=>typeof window.receive==='function',null,{polling:100});
@@ -110,10 +114,19 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  await click('add');await click('add:0');
  assert.equal(await page.evaluate(()=>messages.includes('addAccount:0')),false);
  await click('back');await click('add:0');await click('addAccount');await sent('addAccount:0');
- await inject({kind:'login',waiting:true,message:'等待登录…'})
- await click('cancelLogin');await sent('cancelLogin')
- await inject({kind:'login',waiting:false,message:'已取消登录'})
+ await inject({kind:'login',id:0,waiting:true,message:'等待登录…'})
+ assert.match(await page.locator('.loginStatus').innerText(),/Codex · 等待登录/)
+ assert.ok(await el('add:0').isDisabled())
+ await inject({kind:'hide'});await inject({kind:'open',id:-1})
+ await click('all');await click('info:7')
  assert.equal(await el('cancelLogin').count(),0)
+ assert.doesNotMatch(await page.locator('.forms').innerText(),/等待登录/)
+ await click('back');await click('info:0')
+ assert.match(await page.locator('.loginStatus').innerText(),/Codex · 等待登录/)
+ await click('cancelLogin');await sent('cancelLogin:0')
+ await inject({kind:'login',id:0,waiting:false,message:'已取消登录'})
+ assert.equal(await el('cancelLogin').count(),0)
+ await click('back');await click('add')
  await inject({...payload,items:items.map(q=>q.id===2?{...q,independent:true}:q)});
  await click('add:2');assert.match(await page.locator('header').innerText(),/Claude/);
  await click('addAccount');await sent('addAccount:2');
@@ -196,6 +209,20 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  await click('back');assert.equal(await page.locator('.accountLine span').first().textContent(),'de•••t@example.invalid')
  await click('home');assert.equal(await reading(),'42%')
  const absent={...selected,items:selected.items.map(q=>q.id?q:{...q,alternate:null,unavailable:true,displayEntry:q.entry})}
+ const pinnedStale={...selected,items:selected.items.map(q=>q.id?q:{...q,alternate:{...q.alternate,updatedAt:payload.time-1800,stale:true}})}
+ for(const width of [410,336,260]){
+   await page.setViewportSize({width,height:540})
+   await inject(pinnedStale);await check()
+   assert.equal(await reading(),'42%')
+   assert.match(await el('windows:0').innerText(),/上次 \d\d:\d\d/)
+   assert.match(await page.locator('footer').innerText(),/部分读取失败/)
+   await inject(absent);await check()
+   assert.match(await el('windows:0').innerText(),/固定账号不可用/)
+   assert.match(await el('windows:0').innerText(),/Codex/)
+   assert.match(await page.locator('footer').innerText(),/部分读取失败/)
+ }
+ await page.setViewportSize({width:410,height:540})
+ await inject(selected)
  const unavailable=async()=>{
    await el('follow').waitFor()
    assert.match(await page.locator('.connection').innerText(),/固定账号不可用/)
@@ -326,6 +353,21 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  for(const m of [10,15,1,5]){await click('interval');await sent('interval:'+m)}
  assert.doesNotMatch(await page.locator('.content').innerText(),/当前 Windows 用户/);
  await page.getByRole('radio',{name:'紧凑'}).click();await sent('width:336');
+ for(const [label,width] of [['窄版',260],['紧凑',336],['宽版',410],['紧凑',336],['宽版',410]]){
+   await page.getByRole('radio',{name:label}).click()
+   await page.setViewportSize({width,height:540})
+   const aligned=await page.locator('.controls').evaluate(async root=>{
+     for(let frame=0;frame<8;frame++){
+       await new Promise(requestAnimationFrame)
+       const selected=root.querySelector('[aria-checked=true]')
+       const rect=selected.getBoundingClientRect()
+       const glass=selected.querySelector('[data-glass-highlight]').getBoundingClientRect()
+       if(root.hasAttribute('data-glass-moving')||Math.abs(rect.left+rect.width/2-glass.left-glass.width/2)>1)return false
+     }
+     return true
+   })
+   assert.ok(aligned,'Selected width highlight drifted')
+ }
  await click('motion');await sent('motion:0');
  assert.equal(await el('strip').innerText(),'任务栏显示');await click('strip');await sent('strip:0');
  await click('home');
@@ -334,6 +376,53 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.equal(await el('windows:7').count(),0);
  await click('all');await click('info:7');await click('authorize:7');await click('home');
  await inject({...payload,hidden:[0,1]});assert.equal(await page.locator('.summary').count(),2);
+ await inject(payload);await click('windows:1');await click('settings')
+ await click('about');await click('back');assert.ok(await el('language').isVisible())
+ await click('all');await click('info:7');await click('back');await click('back')
+ assert.ok(await el('language').isVisible())
+ await page.keyboard.press('Escape')
+ assert.equal(await page.locator('.intro h2').innerText(),'Antigravity')
+ await click('settings');await click('about');await click('home')
+ assert.ok(await el('windows:1').isVisible())
+ await click('settings')
+ await inject({kind:'busy'})
+ assert.ok(await el('refresh').isDisabled())
+ assert.match(await el('refresh').innerText(),/正在刷新/)
+ await inject(payload)
+ assert.equal(await el('refresh').isDisabled(),false)
+ await click('refresh');await sent('refresh')
+ await inject({kind:'cooldown',seconds:11})
+ assert.match(await el('refresh').innerText(),/11 秒后可刷新/)
+ assert.ok(await el('refresh').isDisabled())
+ await inject(payload)
+ assert.ok(await el('refresh').isDisabled())
+ await page.waitForFunction(()=>document.querySelector('[data-act="refresh"]').innerText.includes('10 秒后可刷新'))
+ await inject({kind:'cooldown',seconds:1})
+ await page.waitForFunction(()=>!document.querySelector('[data-act="refresh"]').disabled)
+ await click('home')
+ await inject({...payload,items:items.map(q=>q.id===1?{...q,rows:Array.from({length:10},(_,i)=>sample('id'+i,'Group '+i,'5 小时',40))}:q)})
+ await click('windows:1')
+ const detailScroll=page.locator('.details .content')
+ await detailScroll.evaluate(el=>{el.scrollTop=158;return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))})
+ assert.equal(await detailScroll.evaluate(el=>el.scrollTop),158)
+ await page.locator('.platformTabs button').first().click()
+ assert.equal(await detailScroll.evaluate(el=>el.scrollTop),0)
+ await page.locator('.platformTabs button').nth(1).click()
+ assert.equal(await detailScroll.evaluate(el=>el.scrollTop),158)
+ await click('home')
+ const longMoney=[{currency:'CNY',amount:'1234.12345678'},{currency:'USD',amount:'0.00123456789012'}]
+ await inject({...payload,items:items.map(q=>q.id===7?{...q,balances:longMoney}:q)})
+ for(const width of [410,336,320,260]){
+    await page.setViewportSize({width,height:540});await check()
+    const balances=el('windows:7').locator('.balance')
+    assert.deepEqual(await balances.allTextContents(),['¥1234.12345678','$0.00123456789012'])
+    assert.ok(await balances.evaluateAll(nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1&&n.offsetHeight<=Math.ceil(parseFloat(getComputedStyle(n).lineHeight)))))
+ }
+ await inject({...payload,language:'en',items:items.map(q=>q.id===9?{...q,rows:[sample('t','智谱 BigModel · Token','5 小时',88),sample('c','智谱 BigModel · 积分','5 小时',35)]}:q)})
+ await click('windows:9')
+ assert.deepEqual(await page.locator('.group h3').allTextContents(),['BigModel · Token','BigModel · credits'])
+ await click('home')
+ console.log('Pinned account status, refresh feedback, navigation, sign-in isolation, scroll, long balances and GLM groups PASS')
  await inject({...payload,items:many});
  assert.equal(await el('windows:3').locator('.period').textContent(),'每月');
  for(const width of [410,336,320,260]){
@@ -366,6 +455,35 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.equal(await page.locator('.summary').count(),4);
  assert.equal(await page.locator('.value').first().textContent(),'85%');
  assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.animationName==='edge').length),1);
+ // Model the fixed native surface. Every height acknowledgement can arrive
+ // after a second click, hide, or a fresh popup with a different target.
+ await page.setViewportSize({width:336,height:670})
+ await inject({kind:'hide'});await inject({...payload,surfaceLimit:670});await inject({kind:'open',id:0})
+ const shell=page.locator('.quota-shell')
+ const short=await shell.evaluate(e=>e.offsetHeight)
+ const turn=idx=>page.locator('.platformTabs [role=radio]').nth(idx).evaluate(e=>e.click())
+ await page.evaluate(()=>{window.heights=[];window.bottoms=[];window.sampler=setInterval(()=>{
+    const panel=document.querySelector('.quota-shell'),nav=panel?.querySelector('nav')
+    if(nav){heights.push(panel.offsetHeight);bottoms.push(nav.getBoundingClientRect().bottom)}
+ },10)})
+ await turn(1)
+ await page.waitForFunction(h=>document.querySelector('.quota-shell').offsetHeight>h+20,short)
+ await turn(0)
+ await page.waitForFunction(h=>document.querySelector('.quota-shell').offsetHeight===h,short)
+ const trace=await page.evaluate(()=>{clearInterval(sampler);return {heights,bottoms}})
+ assert.ok(new Set(trace.heights).size>=3,'Height jumped directly to target')
+ assert.ok(Math.max(...trace.bottoms)-Math.min(...trace.bottoms)<1,'Bottom navigation moved')
+ await turn(1);await inject({kind:'hide'});await inject({kind:'open',id:0})
+ await page.waitForTimeout(440);assert.equal(await shell.evaluate(e=>e.offsetHeight),short)
+ await inject({...payload,surfaceLimit:670,motion:false})
+ await turn(1)
+ await page.waitForFunction(h=>document.querySelector('.quota-shell').offsetHeight>h+20,short)
+ const tall=await shell.evaluate(e=>e.offsetHeight)
+ assert.ok(tall>short+20)
+ await turn(0);await page.waitForFunction(h=>document.querySelector('.quota-shell').offsetHeight===h,short)
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await inject({...payload,surfaceLimit:670})
+ await turn(1);await page.waitForFunction(h=>document.querySelector('.quota-shell').offsetHeight===h,tall)
  await page.emulateMedia({reducedMotion:'reduce'});await inject({kind:'hide'});await inject({kind:'open'});
  assert.equal(await page.locator('.quota-shell').evaluate(e=>getComputedStyle(e,'::after').animationName),'none');
  await inject({...payload,items:[]});assert.equal(await page.locator('.rail').count(),0);

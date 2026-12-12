@@ -4,9 +4,9 @@ html,body,#panel,#panel .native{background:transparent}
 #panel .native{height:100%;width:100%;overflow:clip;justify-content:flex-end}
 /* The shell uses Windows desktop acrylic. The interactive controls keep their glass lenses. */
 /* The native compositor clips the acrylic and the content together. */
-#panel .native .quota-shell{--veil:calc(1 - var(--preview,var(--transparency)));background:rgba(245,249,255,var(--veil))!important;border-radius:0!important;border-color:transparent}
+#panel .native .quota-shell{--veil:calc(1 - var(--preview,var(--transparency)));--tint:rgba(245,249,255,var(--veil));background:var(--tint)!important;border-radius:0!important;border-color:transparent;animation:none;box-shadow:0 -64px 0 var(--tint)}
 #panel .native .quota-shell:after{border-radius:8px}
-.dark #panel .native .quota-shell{background:rgba(12,20,34,var(--veil))!important}
+.dark #panel .native .quota-shell{--tint:rgba(12,20,34,var(--veil))}
 .native .transparency{display:grid;grid-template-columns:auto minmax(0,1fr) 40px;align-items:center;gap:14px;padding:9px 4px;border-bottom:1px solid var(--line);font-size:14px}
 .native .transparency span:last-child{font-size:12px;color:var(--sub);text-align:right;font-variant-numeric:tabular-nums}
 .native .transparency input{appearance:none;margin:0;width:100%;min-width:0;height:28px;cursor:pointer;background:transparent;touch-action:pan-y}
@@ -16,7 +16,13 @@ html,body,#panel,#panel .native{background:transparent}
 .native .transparency input:disabled{cursor:default;opacity:.45}
 .native .transparency input:active::-webkit-slider-thumb{border-width:3px}
 #panel .native .quota-shell>canvas{display:none}
-.native .frame{width:100%;max-width:100%;margin:0;flex:none;overflow:clip}
+.native .frame{width:100%;max-width:100%;margin:0;flex:none;overflow:visible}
+/* A width change invalidates screen coordinates. Animate inside the new
+   button so the glass always shares the selected label's center. */
+@keyframes glassSettle{from{transform:scale(.91);opacity:.62}to{transform:scale(1);opacity:1}}
+@media(prefers-reduced-motion:no-preference){
+ .native:not(.still) .controls [data-glass-highlight]{animation:glassSettle .2s ease-out}
+}
 .native .shell{height:100dvh;max-height:100dvh}
 .native .content{flex:1 1 auto}
 .native button,.native [role=radio]{user-select:none}
@@ -140,3 +146,18 @@ html,body,#panel,#panel .native{background:transparent}
 .native .profile+.accountLine{margin-top:5px}
 .native .intro>div:first-child{overflow-wrap:anywhere}
 .native .device .providerName small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.native .summary:has(.readingState){height:auto}
+.native .readingState{grid-column:1/-1;display:flex;align-items:center;gap:5px;font-size:12px;font-weight:550;line-height:18px;color:var(--low)}
+.native .readingState .glyph{width:14px;flex:none}
+.native .unavailable .label b{display:block}
+.native .loginStatus{font-size:13px;padding:8px 4px;overflow-wrap:anywhere}
+.native button[data-act=refresh]:disabled{cursor:default;color:var(--sub)}
+.native .summary .balances:has(.amount){--available:calc(100cqw - 176px);max-width:var(--available);min-width:0}
+.native .summary .balance.amount{font-size:clamp(12px,calc(var(--available) * 1.6 / var(--digits)),20px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container(max-width:379px){
+ .native .summary .balances:has(.amount){--available:calc(100cqw - 150px)}
+ .native .summary .balance.amount{font-size:clamp(12px,calc(var(--available) * 1.6 / var(--digits)),18px)}
+}
+@container(max-width:307px){
+ .native .summary .balances:has(.amount){--available:calc(100cqw - 80px)}
+}

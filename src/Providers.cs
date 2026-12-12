@@ -44,6 +44,10 @@ internal sealed class Provider {
     public string account="";
     // Only the transient handle crosses into WebView. Never send keys or profile paths.
     internal string accountKey="",displayKey="",profileHome="",cliHome="";
+    // Local API slots have a credential fingerprint and, only on some
+    // responses, an independently reported account identity.
+    internal string planOwner="";
+    internal bool slotLabelOnly;
     // A skipped profile is distinct from one that was queried and signed out.
     internal bool skipped,partial,fromAlternate,profilesListed;
     public string entry=Guid.NewGuid().ToString("N");
@@ -216,7 +220,8 @@ internal static class RefreshPolicy {
                 String.Equals(x.profileHome,q.profileHome,StringComparison.OrdinalIgnoreCase)&&
                 String.Equals(x.cliHome,q.cliHome,StringComparison.OrdinalIgnoreCase)&&
                 x.displayKey==q.displayKey&&(x.accountKey==q.accountKey||q.skipped&&q.accountKey==""||unknownDuringTimeout)&&
-                (q.account==""||q.account==x.account)&&(q.plan==""||q.plan==x.plan)).ToArray();
+                (q.planOwner==""||q.planOwner==x.planOwner)&&
+                (q.slotLabelOnly||q.account==""||q.account==x.account)&&(q.plan==""||q.plan==x.plan)).ToArray();
             if(candidates.Length!=1)return q;
             var prior=candidates[0];
             if(!prior.HasValue()&&!q.skipped)return q;
@@ -225,6 +230,7 @@ internal static class RefreshPolicy {
             copy.stale=prior.HasValue()&&(!q.pending||prior.stale);
             copy.rows=prior.rows;copy.balances=prior.balances;copy.credits=prior.credits;copy.updatedAt=prior.updatedAt;
             copy.account=prior.account;copy.accountKey=prior.accountKey;copy.plan=prior.plan;
+            copy.planOwner=prior.planOwner;copy.slotLabelOnly=prior.slotLabelOnly;
             return copy;
         }
         if(current.alternate==null&&current.extraAccounts.Count==0)return Retain(current);
@@ -419,7 +425,7 @@ internal static partial class Readers {
         var account=Get(accountResult,"account");
         var email=Str(account,"email");
         if(accountResult!=null){
-            if(account==null)p.note="未登录";
+            if(account==null)p.note=accountResult is IDictionary<string,object> response&&response.ContainsKey("account")?"未登录":"未获取到额度";
             else if(Str(account,"type")!="chatgpt")p.note="未提供额度";
             else{
                 SetEmail(p,email);
@@ -427,6 +433,7 @@ internal static partial class Readers {
             }
         }
         string activeId=Str(sessionResult,"activeSessionId");
+        bool foundActive=false;
         if(Get(sessionResult,"sessions") is object[] listed)p.sessionCount=listed.Length;
         foreach(var session in Items(sessionResult,"sessions")){
             var address=Str(session,"email");
@@ -437,6 +444,10 @@ internal static partial class Readers {
             }
             bool active=flag==true||activeId!=""&&sid==activeId;
             if(active){
+                // Multiple active sessions are ambiguous even if one or both
+                // lack an address. Never bind the first session by list order.
+                if(foundActive){ClearProfile(p,ChangedAccount);return;}
+                foundActive=true;
                 if(email!=""&&address!=""&&!String.Equals(email,address,StringComparison.OrdinalIgnoreCase)){
                     ClearProfile(p,ChangedAccount);return;
                 }else if(p.account==""&&p.note=="")SetEmail(p,address);
@@ -498,13 +509,37 @@ internal static partial class Readers {
                 if(id=="codex"&&w!=null)Host.Log("Codex "+field+" windowDurationMins="+(minutes?.ToString()??"unknown"));
 #endif
                 string period=minutes==10080?"每周":minutes==null||minutes<=0?"当前周期":minutes%1440==0?minutes/1440+" 天":minutes%60==0?minutes/60+" 小时":minutes+" 分钟";
-                if(fallback&&minutes>0&&p.rows.Any(r=>r.group==(id=="codex"?"Codex":id)&&r.period==period))continue;
-                Add(p,id+"-"+field,id=="codex"?"Codex":id,period,100-(Num(w,"usedPercent")??Num(w,"used_percent")),Epoch(w,"resetsAt")??Epoch(w,"resets_at"));
+                // A weekly primary in the map and a five-hour primary in the
+                // legacy summary are different windows. Prefer the first
+                // valid value for each duration, regardless of its position.
+                string window=minutes>0?minutes.Value.ToString("R",CultureInfo.InvariantCulture)+"m":field;
+                Add(p,id+"-"+window,id=="codex"?"Codex":id,period,100-(Num(w,"usedPercent")??Num(w,"used_percent")),Epoch(w,"resetsAt")??Epoch(w,"resets_at"));
             }
         }
         if(p.rows.Count>0&&!p.rows.Any(r=>r.group=="Codex")){
             p.rows.Clear();p.note="未提供额度";
         }
+    }
+    static string CopilotPeriod(object snapshot,object data){
+        // A reset date alone gives no evidence of the length of the cycle.
+        foreach(var source in new[]{snapshot,data}){
+            string period=null;
+            foreach(var field in new[]{"quota_period","quota_reset_period","quota_reset_interval","period","period_type"}){
+                var raw=Get(source,field);
+                if(raw==null)continue;
+                string found;
+                switch((raw as string??"").Trim().ToLowerInvariant()){
+                    case "month":case "monthly":found="每月";break;
+                    case "week":case "weekly":found="每周";break;
+                    case "5h":case "five_hour":found="5 小时";break;
+                    default:return "当前周期";
+                }
+                if(period!=null&&period!=found)return "当前周期";
+                period=found;
+            }
+            if(period!=null)return period;
+        }
+        return "当前周期";
     }
     public static void Github(Provider p,string json){
         var data=Parse(json);
@@ -527,7 +562,7 @@ internal static partial class Readers {
             var left=Num(q,"percent_remaining")??(Num(q,"remaining")??Num(q,"quota_remaining"))*100/total;
             if(Get(q,"has_quota") as bool?==false&&left!=0)continue;
             var reset=Epoch(q,"quota_reset_at")??Date(Str(q,"quota_reset_at"))??Date(Str(data,"quota_reset_date_utc"))??Date(Str(data,"quota_reset_date"));
-            Add(p,"copilot-"+key,period,"每月",left,reset);
+            Add(p,"copilot-"+key,period,CopilotPeriod(q,data),left,reset);
         }
         if(unlimited.Count>0)p.note=String.Join("、",unlimited)+"不限量";
         else if(!p.HasValue())p.note="未提供额度";
@@ -797,13 +832,39 @@ internal static partial class Readers {
     static readonly ConcurrentDictionary<string,DateTime> capabilities=new ConcurrentDictionary<string,DateTime>();
     static readonly ConcurrentDictionary<string,DateTime> accountCommands=new ConcurrentDictionary<string,DateTime>();
     static readonly ConcurrentDictionary<string,DateTime> agyAcp=new ConcurrentDictionary<string,DateTime>();
-    // At most one delayed retry for a failed tier lookup.
-    static readonly ConcurrentDictionary<string,string> agyPlans=new ConcurrentDictionary<string,string>();
-    static readonly ConcurrentDictionary<string,long> tierRetry=new ConcurrentDictionary<string,long>();
+    // Only fresh, verified responses extend the cache. Reading a cached
+    // label must never postpone revalidation or revive an expired plan.
+    const long TierLifetime=6*60*60;
+    sealed class TierState {
+        internal string label="";
+        internal long observed,retry;
+    }
+    static readonly Dictionary<string,TierState> agyPlans=new Dictionary<string,TierState>();
+    static bool FreshTier(TierState state,long now)=>state.label!=""&&now>=state.observed&&now-state.observed<TierLifetime;
     internal static bool NeedTier(string key,long now){
-        if(key==""||agyPlans.ContainsKey(key))return false;
-        if(tierRetry.TryAdd(key,now+1800))return true;
-        return tierRetry.TryGetValue(key,out var due)&&due<=now&&tierRetry.TryUpdate(key,long.MaxValue,due);
+        if(String.IsNullOrEmpty(key))return false;
+        lock(agyPlans){
+            if(agyPlans.TryGetValue(key,out var state)){
+                if(FreshTier(state,now)||state.retry>now)return false;
+                if(state.label==""){
+                    state.retry=long.MaxValue; // At most one delayed retry.
+                    return true;
+                }
+            }
+            agyPlans[key]=new TierState{retry=now+1800};
+            return true;
+        }
+    }
+    internal static string ResolveTier(string key,string reported,string metadata,long now){
+        if(String.IsNullOrEmpty(key))return reported;
+        lock(agyPlans){
+            string label=reported!=""?reported:metadata;
+            if(!String.IsNullOrEmpty(label)){
+                agyPlans[key]=new TierState{label=label,observed=now};
+                return label;
+            }
+            return agyPlans.TryGetValue(key,out var state)&&FreshTier(state,now)?state.label:"";
+        }
     }
     static string GoogleTier(object data,string key){
         var tier=Get(data,key);
@@ -1086,9 +1147,7 @@ internal static partial class Readers {
                 if((before.accountKey!=""||p.id==2&&before.plan!="")&&p.note!="未登录"&&p.note!=RateLimited)await Identify(psi,after);
                 ConfirmIdentity(p,before,after);
                 if(p.id==1&&p.accountKey!=""&&p.accountKey==before.accountKey&&p.accountKey==after.accountKey){
-                    if(p.plan!="")agyPlans[p.accountKey]=p.plan;
-                    else if(label!="")agyPlans[p.accountKey]=label;
-                    if(p.plan==""&&agyPlans.TryGetValue(p.accountKey,out var cached))p.plan=cached;
+                    p.plan=ResolveTier(p.accountKey,p.plan,label,Now);
                 }
                 if(p.note==RateLimited&&before.accountKey!="")p.accountKey=before.accountKey;
             }

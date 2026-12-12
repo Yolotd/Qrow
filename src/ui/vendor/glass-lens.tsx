@@ -483,7 +483,7 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
         fade?.cancel()
         fade = null
       }
-      if (!slide || byKey || !next || !old || !view.visible || reduced.matches) {
+      if (!slide || byKey || !next || !old || !view.visible || reduced.matches || root.closest('.native.still') || root.matches('.native .controls')) {
         target = next
         if (active && !pressed) stop()
         return
@@ -575,7 +575,7 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
     }
     const onDown = (e: PointerEvent) => {
       byKey = false
-      if (e.button !== 0 || finger !== -1 || reduced.matches || !target || !view.visible) return
+      if (e.button !== 0 || finger !== -1 || reduced.matches || root.closest('.native.still') || root.matches('.native .controls') || !target || !view.visible) return
       const option = e.target instanceof Element ? e.target.closest('[role="radio"], [role="tab"]') : null
       if (!option) return
       clearTimeout(holdTimer)
@@ -616,8 +616,18 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
       view.visible = entry.isIntersecting
     })
     io.observe(root)
+    let previousWidth = root.offsetWidth, previousHeight = root.offsetHeight
     const ro = new ResizeObserver(() => {
       syncOrientation()
+      const resized = root.offsetWidth !== previousWidth || root.offsetHeight !== previousHeight
+      previousWidth = root.offsetWidth
+      previousHeight = root.offsetHeight
+      // The native width selector changes its own viewport. Discard the
+      // old canvas immediately, including during spring travel.
+      if (resized && active) {
+        stop()
+        ctx.clearRect(0, 0, canvas.width, canvas.height)
+      }
       if (!active) sync(false)
     })
     ro.observe(root)

@@ -24,6 +24,17 @@ class Probe {
         Check(Readers.NeedTier(key,2800));
         Check(!Readers.NeedTier(key,2801)&&!Readers.NeedTier(key,4600)&&!Readers.NeedTier(key,100000));
         Check(Readers.NeedTier("fixture-second-tier",1001));
+        const string cached="fixture-expiring-tier";
+        const long at=2000,expires=at+6*3600;
+        Check(Readers.ResolveTier(cached,"","Google AI Ultra",at)=="Google AI Ultra");
+        Check(!Readers.NeedTier(cached,expires-1)&&Readers.ResolveTier(cached,"","",expires-1)=="Google AI Ultra");
+        Check(Readers.ResolveTier("other-identity","","",expires-1)=="");
+        Check(Readers.ResolveTier(cached,"","",expires)==""&&Readers.NeedTier(cached,expires));
+        Check(!Readers.NeedTier(cached,expires+1799)&&Readers.NeedTier(cached,expires+1800));
+        Check(!Readers.NeedTier(cached,expires+3600)&&Readers.ResolveTier(cached,"","",expires+3600)=="");
+        Check(Readers.ResolveTier(cached,"Free","Google AI Pro",expires+3600)=="Free");
+        Check(Readers.ResolveTier(cached,"","",expires+3601)=="Free"&&!Readers.NeedTier(cached,expires+3601));
+        Check(Readers.ResolveTier(cached,"","",at)==""); // A backwards clock cannot extend a tier.
         var tierInput=new StringReader("{\"id\":1,\"result\":{\"protocolVersion\":1}}\n{\"id\":2,\"result\":{\"_meta\":{\"antigravity\":{\"tier\":{\"name\":\"Google AI Pro\"}}}}}");
         var tierRequest=new StringWriter();
         Check(await Readers.TierExchange(tierInput,tierRequest,"test")=="Google AI Pro");
@@ -250,7 +261,17 @@ class Probe {
         var copilot=Read(3,Readers.Github,new{login="fixture-login",copilot_plan="business",quota_reset_date_utc=utc,quota_snapshots=new{
             premium_interactions=new{entitlement=200,quota_remaining=0,has_quota=false,quota_reset_at=reset+60},
             chat=new{entitlement=80,remaining=20},completions=new{unlimited=true}}});
-        Primary(copilot,"Business","每月",0,reset+60);
+        Primary(copilot,"Business","当前周期",0,reset+60);
+        var cycles=Read(3,Readers.Github,new{quota_period="monthly",quota_snapshots=new{
+            premium_interactions=new{entitlement=20,remaining=15},
+            chat=new{entitlement=10,remaining=2,quota_reset_period="weekly"},
+            completions=new{entitlement=50,remaining=5,quota_period="custom"}}});
+        Check(cycles.rows.Single(r=>r.group=="高级请求").period=="每月");
+        Check(cycles.rows.Single(r=>r.group=="补全").period=="当前周期");
+        Primary(cycles,"","每周",20,null);
+        var conflicting=Read(3,Readers.Github,new{quota_snapshots=new{
+            chat=new{entitlement=10,remaining=4,period="monthly",quota_reset_interval="weekly"}}});
+        Primary(conflicting,"","当前周期",40,null);
         Check(copilot.account=="@f•••n"&&copilot.rows.Count==2&&copilot.rows.Single(r=>r.group=="对话").reset==reset);
         Readers.GithubAccounts(copilot,Readers.Json(new[]{
             new{login="fixture-login",active=true,state="success"},new{login="failed",active=false,state="error"},
@@ -339,6 +360,19 @@ class Probe {
             Check(Load(who,new{rateLimitsByLimitId=new{codex=empty},rateLimits=valid}).Primary().left==68);
         foreach(object conflict in new object[]{new{planType="free"},new{limitId="other"},new{email="other@example.invalid"}})
             Check(!Load(who,new{rateLimitsByLimitId=new{codex=conflict},rateLimits=valid}).HasValue());
+        var five=new{windowDurationMins=300,usedPercent=67};
+        var week=new{windowDurationMins=10080,usedPercent=22};
+        var legacy=new{primary=five,secondary=week};
+        var onlyLegacy=Load(who,new{rateLimits=legacy});
+        foreach(var summary in new[]{legacy,new{primary=week,secondary=five}}){
+            var combined=Load(who,new{rateLimitsByLimitId=new{codex=new{primary=week}},rateLimits=summary});
+            Check(combined.rows.Count==2&&combined.Primary().left==33&&combined.Primary().period=="5 小时");
+            Check(combined.rows.Single(r=>r.period=="每周").left==78);
+            Check(combined.Primary().key==onlyLegacy.Primary().key&&combined.rows.Select(w=>w.key).Distinct().Count()==2);
+        }
+        var preferred=Load(who,new{rateLimitsByLimitId=new{codex=new{secondary=week}},
+            rateLimits=new{primary=new{windowDurationMins=10080,usedPercent=0},secondary=five}});
+        Check(preferred.rows.Count==2&&preferred.rows.Single(r=>r.period=="每周").left==78&&preferred.Primary().left==33);
         var tiny=Load(who,new{rateLimits=new{primary=new{usedPercent=99.999},secondary=new{usedPercent=0.001}}});
         Check(Math.Abs(tiny.rows[0].left-0.001)<1e-10&&Math.Abs(tiny.rows[1].left-99.999)<1e-10);
         Check(tiny.rows[0].Percent(false)=="<1%"&&tiny.rows[0].Percent(true)==">99%");
@@ -353,11 +387,104 @@ class Probe {
                 new{sessionId="one",isActive=false,email=who.account.email},
                 new{sessionId="two",isActive=true,email=who.account.email}}}}));
         Check(!inconsistent.HasValue()&&inconsistent.account==""&&inconsistent.plan=="");
+        foreach(bool reverse in new[]{false,true}){
+            var active=new[]{new{email="userA@example.invalid",isActive=true},new{email="userB@example.invalid",isActive=true}};
+            if(reverse)Array.Reverse(active);
+            var two=new Provider(0,"Codex","",true);
+            Readers.OpenAI(two,Readers.Json(new{sessions=new{sessions=active},limits=new{result=new{rateLimits=new{primary=new{usedPercent=40}}}}}));
+            Check(!two.HasValue()&&two.account==""&&two.accountKey==""&&two.otherAccounts.Count==0&&two.note.Contains("变化"));
+        }
+        Check(Load(new{},new{rateLimits=paid}).note=="未获取到额度");
+        Check(Load(new{account=(object)null},new{rateLimits=paid}).note=="未登录");
         var inactive=new Provider(0,"Codex","",true);
         Readers.OpenAI(inactive,Readers.Json(new{identity=who,limits=new{result=new{rateLimits=paid}},
             sessions=new{sessions=new[]{new{sessionId="other",isActive=false,email="fixture@invalid profile"}}}}));
         Check(inactive.HasValue()&&!Readers.Json(inactive).Contains("invalid profile"));
         Console.WriteLine("Codex masked accounts, profile mismatch, primary bucket and explicit zero PASS");
+    }
+    static async Task PlanTimeoutChecks(){
+        var folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"plan-timeout-"+Guid.NewGuid().ToString("N"));
+        foreach(int id in new[]{7,8,9,10}){
+            var route=Readers.Routes.First(r=>r.Id==id);
+            var first=route.Variable;
+            var second=LocalData.PlanVariable(first,1);
+            async Task<Provider> Read(bool failed){
+                var provider=new Provider(id,"fixture","",true);
+                await Readers.QueryAccounts(provider,folder,(r,k)=>{
+                    var response=new Provider(id,"fixture","",true);
+                    if(failed)response.note="连接失败或超时";
+                    else{
+                        bool main=k=="fake-primary";
+                        var email=main?"fixture-a@example.invalid":"fixture-b@example.invalid";
+                        Readers.ParsePlan(response,Readers.Json(new{
+                            user=new{email},
+                            balance_infos=new[]{new{currency="USD",total_balance=main?"6.50":"3.00"}},
+                            usages=new{limit_5h=new{used_ratio=main?0.35:0.70}},
+                            data=new{limits=new[]{new{type="TOKENS_LIMIT",unit=3,number=5,percentage=main?35:70}}},
+                            model_remains=new[]{new{model_name="general",current_interval_remaining_percent=main?65:30}}
+                        }));
+                    }
+                    return Task.FromResult(response);
+                });
+                provider.updatedAt=failed?200:100;
+                return provider;
+            }
+            try{
+                LocalData.SetPlanKey(folder,first,"fake-primary",true);
+                for(int count=1;count<=2;count++){
+                    if(count==2)LocalData.SetPlanKey(folder,second,"fake-secondary",true);
+                    var previous=await Read(false);
+                    var timedOut=await Read(true);
+                    var merged=RefreshPolicy.Merge(previous,timedOut);
+                    Check(merged.Accounts().Count()==count&&merged.Accounts().All(p=>p.stale&&p.HasValue()));
+                    Check(merged.updatedAt==100&&merged.account==previous.account&&merged.note.Contains("超时"));
+                    if(id==7)Check(merged.balances.Single().amount=="6.50");
+                    else Check(Math.Abs(merged.Primary().left-65)<1e-10);
+                    if(count==2){
+                        var extra=merged.extraAccounts.Single();
+                        Check(extra.account==previous.extraAccounts.Single().account&&extra.account!=merged.account);
+                        if(id==7)Check(extra.balances.Single().amount=="3.00");
+                        else Check(Math.Abs(extra.Primary().left-30)<1e-10);
+                    }
+                    var json=Readers.Json(merged);
+                    Check(!json.Contains("fake-primary")&&!json.Contains("fixture-a@")&&!json.Contains("planOwner")&&!json.Contains("slotLabelOnly"));
+                    timedOut.note="授权无效";
+                    Check(!RefreshPolicy.Merge(previous,timedOut).HasValue());
+                    if(count==2){
+                        LocalData.SetPlanKey(folder,first,"fake-other");
+                        var replaced=RefreshPolicy.Merge(previous,await Read(true));
+                        Check(!replaced.HasValue()&&replaced.extraAccounts.Single().stale);
+                    }
+                }
+            }finally{
+                LocalData.SetPlanKey(folder,first,null);
+                LocalData.SetPlanKey(folder,second,null);
+                if(Directory.Exists(folder))Directory.Delete(folder);
+            }
+        }
+        Console.WriteLine("Plan account timeout retention, credential changes and isolation PASS");
+    }
+    static void GlmCategoryChecks(){
+        var token=new{type="TOKENS_LIMIT",unit=3,number=5,percentage=12};
+        var credit=new{type="CREDIT_LIMIT",unit=3,number=5,percentage=65};
+        var mcp=new{type="TIME_LIMIT",unit=3,number=5,percentage=56};
+        foreach(var limits in new[]{new[]{token,credit},new[]{credit,token},new[]{mcp,credit,token}}){
+            var sample=new Provider(9,"ZCode","",true);
+            Readers.ParsePlan(sample,Readers.Json(new{data=new{limits}}));
+            Check(sample.rows.Count==limits.Length&&sample.rows.Select(r=>r.group).Distinct().Count()==limits.Length);
+            Check(sample.Primary().group=="Token"&&sample.Primary().left==88&&sample.rows.Single(r=>r.group=="积分").left==35);
+            foreach(var route in Readers.Routes.Where(r=>r.Id==9)){
+                var region=new Provider(9,"ZCode","",true);
+                Readers.MergeRegion(region,sample,route);
+                region.OrderWindows();
+                Check(region.Primary().group.EndsWith(" · Token")&&region.Primary().left==88);
+                Check(region.rows.Single(r=>r.group.EndsWith(" · 积分")).left==35);
+            }
+        }
+        var mixed=new Provider(9,"ZCode","",true);
+        Readers.Glm(mixed,Readers.Json(new{data=new{limits=new[]{new{type="TOKENS_LIMIT",unit=6,number=1,percentage=12},credit}}}));
+        Check(mixed.Primary().group=="积分"&&mixed.Primary().period=="5 小时");
+        Console.WriteLine("GLM category labels and deterministic ordering PASS");
     }
     static void AccountChecks(){
         IdentityChecks();
@@ -503,6 +630,8 @@ class Probe {
         CodexChecks();
         AccountChecks();
         ProfileChecks().GetAwaiter().GetResult();
+        PlanTimeoutChecks().GetAwaiter().GetResult();
+        GlmCategoryChecks();
         ChoiceChecks();
         ClientWindowChecks();
         var meter=new Provider(0,"test","",true);

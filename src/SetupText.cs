@@ -27,6 +27,7 @@ internal static partial class Locale {
         Add("安装完成。","安裝完成。","Installation complete.","インストールが完了しました。","설치가 완료되었습니다.");
         Add("更新完成。","更新完成。","Update complete.","更新が完了しました。","업데이트가 완료되었습니다.");
         Add("卸载完成。","解除安裝完成。","Uninstall complete.","アンインストールが完了しました。","제거가 완료되었습니다.");
+        Add("部分临时文件未清理。","部分暫存檔未清除。","Some temporary files remain.","一部の一時ファイルが残っています。","일부 임시 파일이 남아 있습니다.");
         Add("请手动启动 Qrow。","請手動啟動 Qrow。","Start Qrow manually.","Qrow を手動で起動してください。","Qrow를 직접 실행하세요.");
         Add("操作失败（{0}）","操作失敗（{0}）","Operation failed ({0})","操作に失敗しました（{0}）","작업 실패 ({0})");
         Add("Qrow 更新失败。","Qrow 更新失敗。","Qrow update failed.","Qrow の更新に失敗しました。","Qrow 업데이트에 실패했습니다.");

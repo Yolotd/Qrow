@@ -105,6 +105,31 @@ internal static class Updates {
             if(!String.Equals(info.Digest,actual,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException();
         }
     }
+    // A handed-off installer cannot delete its own image on Windows. Only
+    // prune downloads from our private cache, never user-selected packages.
+    internal static void PruneDownloads(string store){
+        string folder=Path.Combine(store,"Updates");
+        try{
+            LocalData.Validate(folder);
+            if(!Directory.Exists(folder))return;
+            var cutoff=DateTime.UtcNow.AddSeconds(-15);
+            foreach(string file in Directory.EnumerateFiles(folder,"Qrow-*.exe",SearchOption.TopDirectoryOnly)){
+                try{
+                    if(!Regex.IsMatch(Path.GetFileName(file),@"\AQrow-[0-9a-f]{32}\.exe\z"))continue;
+                    LocalData.Validate(file);
+                    var entry=new FileInfo(file);
+                    if(entry.LastWriteTimeUtc>cutoff||entry.Length<1||entry.Length>MaxInstaller)continue;
+                    var meta=FileVersionInfo.GetVersionInfo(file);
+                    if(meta.ProductName!="Qrow"||meta.OriginalFilename!="Qrow-Setup.exe"||
+                       AssemblyName.GetAssemblyName(file).Name!="Qrow-Setup")continue;
+                    LocalData.Validate(file);
+                    File.Delete(file);
+                }catch(IOException){} // Still running, in use, or already gone.
+                catch(UnauthorizedAccessException){}
+                catch(BadImageFormatException){}
+            }
+        }catch(Exception){ /* Cache maintenance must not block startup or an update. */ }
+    }
     internal static async Task<string> Download(ReleaseInfo info,CancellationToken token){
         using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
             timeout.CancelAfter(TimeSpan.FromMinutes(3));
@@ -114,9 +139,15 @@ internal static class Updates {
             var folder=Path.Combine(LocalData.Folder,"Updates");
             LocalData.Prepare(folder);
             string file=Path.Combine(folder,"Qrow-"+Guid.NewGuid().ToString("N")+".exe");
-            using(var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-                output.Write(payload,0,payload.Length);
-            return file;
+            var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            try{
+                using(output)output.Write(payload,0,payload.Length);
+                timeout.Token.ThrowIfCancellationRequested();
+                return file;
+            }catch{
+                try{File.Delete(file);}catch{}
+                throw;
+            }
         }
     }
     internal static void VerifyInstaller(ReleaseInfo info,string path){

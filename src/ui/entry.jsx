@@ -6,6 +6,7 @@ import {GlassLayer} from './vendor/glass-layer'
 import {Popover,PopoverTrigger,PopoverContent,PopoverTitle} from '@ui-sdk/react/popover'
 
 import {languages,t,useLanguagePreference} from './locale'
+import {panelHeight} from './panel-height'
 import {host,send,regions,shortNames,connected,money,primary,stamp,amount,percent,timing,defaults,payload} from './live'
 
 const grokLogin=p=>p.id===6&&p.note==='需登录 Grok CLI'&&!p.pending
@@ -53,7 +54,7 @@ function Action({children,className='',...props}){
  return <button className={'action '+className} {...props}>{!props.disabled&&<ButtonGlass/>}{children}</button>
 }
 const Choices=({label,options,value,change,cl=''})=><GlassTabs aria-label={t(label)} size="sm" className={'controls '+cl} value={String(value)} onValueChange={v=>change(Number(v))} options={options.map((label,i)=>({value:String(i),label:t(label)}))}/>
-const Tool=({icon,name,act,cl='',action})=><Action data-act={action} className={'tool '+cl} aria-label={t(name)} title={t(name)} onClick={act}><Icon n={icon}/></Action>
+const Tool=({icon,name,act,cl='',action,disabled})=><Action data-act={action} className={'tool '+cl} disabled={disabled} aria-label={t(name)} title={t(name)} onClick={act}><Icon n={icon}/></Action>
 
 const glass={tint:.35,blur:19,optics:{saturation:1.13,dark:{tintColor:'#101b34',tint:.54}}}
 const widthValues=[0,410,336,260]
@@ -69,18 +70,23 @@ function Value({r,used,now}){
 function Balances({p}){
  if(p.starting&&p.pending)return <small>{t('读取中…')}</small>
  if(p.credits)return <span className="balances"><strong className="balance">{p.credits} {t('积分')}</strong></span>
- return <span className="balances">{p.balances.map(b=><strong className="balance" key={b.currency}>{money(b)}</strong>)}</span>
+ return <span className="balances">{p.balances.map(b=><strong className="balance amount" key={b.currency} title={money(b)} style={{'--digits':money(b).length}}>{money(b)}</strong>)}</span>
+}
+const previous=p=>p.updatedAt?'上次 '+stamp(p.updatedAt):'上次'
+function ReadingState({p}){
+ return <span className="readingState"><Icon n="warn"/>{t(p.unavailable?'固定账号不可用':previous(p))}</span>
 }
 function Summary({p,used,now,view}){
- if(p.unavailable)return <button className="summary item monetary" data-act={'windows:'+p.id} onClick={view}>
-  <span className="label"><Logo id={p.id}/><b>{t(p.name)}</b><small>{t('固定账号不可用')}</small></span><span>—</span><Icon n="next"/>
+ if(p.unavailable)return <button className="summary item monetary unavailable" data-act={'windows:'+p.id} onClick={view}>
+  <span className="label"><Logo id={p.id}/><b>{t(p.name)}</b></span><span>—</span><Icon n="next"/>
+  <ReadingState p={p}/>
  </button>
  const r=primary(p)
  const extra=r&&p.rows.find(b=>b.group===r.group&&b.period!==r.period)
  const secondary=extra&&amount(extra,used,now)
  const subtitle=r?(r.group!==p.name?r.group:''):p.starting||p.credits?'':'余额'
  return <button className={'summary item'+(!r?' monetary':'')} data-act={'windows:'+p.id} onClick={view} title={t(p.name)+' · '+t(r?'全部额度':p.credits?'积分':'余额')}>
-  <span className="label"><Logo id={p.id}/><b>{t(p.name)}</b><small title={[p.plan,p.account].filter(Boolean).map(t).join(' · ')||undefined}>{[p.plan||(p.stale?'':subtitle),p.stale?'上次 '+stamp(p.updatedAt):p.account].filter(Boolean).map(t).join(' · ')}</small></span>
+  <span className="label"><Logo id={p.id}/><b>{t(p.name)}</b><small title={[p.plan,p.account].filter(Boolean).map(t).join(' · ')||undefined}>{[p.plan||subtitle,p.account].filter(Boolean).map(t).join(' · ')}</small></span>
   {r?<span className="primary"><span className="period" data-period={r.period}>{t(r.period)}</span><Value {...{r,used,now}}/></span>:<Balances p={p}/>}<Icon n="next"/>
   {r&&<>
    <Rail {...{r,used,now}}/>
@@ -88,6 +94,7 @@ function Summary({p,used,now,view}){
     {extra&&<span className={'secondary'+(extra.left<=20?' low':'')}>{t(extra.period)} <b>{secondary==null?'—':percent(secondary)+'%'}</b></span>}
    </span>
   </>}
+  {p.stale&&<ReadingState p={p}/>}
  </button>
 }
 function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu}){
@@ -100,7 +107,8 @@ function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu}){
  function measureMenu(){
   const trigger=nav.current?.querySelector('.moreBtn')
   if(!trigger)return setMenu(false)
-  setListHeight(Math.max(37,Math.floor(trigger.getBoundingClientRect().top-12-10-52)))
+  const top=trigger.closest('.quota-shell').getBoundingClientRect().top
+  setListHeight(Math.max(37,Math.floor(trigger.getBoundingClientRect().top-top-12-10-52)))
  }
  useLayoutEffect(()=>{
   const resize=()=>{setWidth(innerWidth);if(menu)measureMenu()}
@@ -165,14 +173,14 @@ function Profiles({p,used,now,busy}){
   <OtherAccounts p={p}/>
  </>
 }
-function Connect({p,refresh,used,now,busy,add}){
+function Connect({p,rescan,used,now,busy,add,loginBlocked}){
  const routes=regions[p.id]
  const state=!connected(p)&&['未登录','未订阅','套餐未知','登录已过期','无查询权限','未安装','未连接','暂无额度数据','未获取到额度','未提供额度','未提供余额','已登录','仅历史账号','未安装额度查询组件','不限量'].includes(p.note)?p.note:''
  return <div className="connection">
   <div className="line"><b>{t(p.via)}</b><small>{t(connected(p)?'已连接':p.authenticated?'已登录':state||(p.detected?'已安装':'未检测到'))}</small></div>
   <Profiles {...{p,used,now,busy}}/>
   {(!state||p.authenticated)&&p.note&&!p.account&&(!p.plan||p.id===2&&p.note==='未订阅')&&!connected(p)&&accounts(p).length===1&&<p>{t(p.note)}</p>}
-  {!routes&&p.detected&&<Action data-act="addHere" onClick={add}>{t(grokLogin(p)?'登录 Grok':p.independent||p.id===0?'添加账号':'登录指引 ↗')}</Action>}
+  {!routes&&p.detected&&<Action data-act="addHere" disabled={loginBlocked} onClick={add}>{t(grokLogin(p)?'登录 Grok':p.independent||p.id===0?'添加账号':'登录指引 ↗')}</Action>}
   {p.regions?.map(r=><p key={r.label}>{[r.label,r.plan!==p.plan&&r.plan,r.connected?'已连接':r.note||'未连接'].filter(Boolean).map(t).join(' · ')}</p>)}
   {routes?<><div className="portals">
    {routes.map(([id,label])=><Action key={id} data-act={'region:'+id} onClick={()=>send('region:'+id)}>{t(label)} ↗</Action>)}
@@ -180,7 +188,7 @@ function Connect({p,refresh,used,now,busy,add}){
   </div></>:
   p.action&&(!p.detected||p.note?.includes('未安装')||p.note==='未连接')&&<Action className="accent" data-act={'link:'+p.id} onClick={()=>send('link:'+p.id)}>{t('官方安装指引 ↗')}</Action>}
   {[2,6].includes(p.id)&&!connected(p)&&<Action data-act="usagePage" onClick={()=>send('usagePage:'+p.id)}>{t('官方用量 ↗')}</Action>}
-  <Action data-act="refresh" onClick={refresh}>{t('重新检测')}</Action>
+  {rescan}
  </div>
 }
 function QuotaGroups({p,used,now}){
@@ -203,11 +211,15 @@ function Alternate({p,used,now,title='默认目录'}){
   <QuotaGroups {...{p,used,now}}/><OtherAccounts p={p}/>
  </section>
 }
-function Details({p,visible,used,now,toolbar,reload,status,go,turn,menu,setMenu,motion}){
+function Details({p,visible,used,now,toolbar,reload,status,go,turn,menu,setMenu,motion,positions}){
  const multiple=visible.length>1
+ const scroller=useRef(null)
+ useLayoutEffect(()=>{
+  scroller.current.scrollTop=positions.current.get(p.id)||0
+ },[p.id])
  return <>
   {toolbar}
-  <div className="scroll content" key={p.id}>
+  <div className="scroll content" key={p.id} ref={scroller} onScroll={e=>positions.current.set(p.id,e.currentTarget.scrollTop)}>
    <div className="natural data">
     <section className="intro"><div><h2>{t(p.name)}</h2><small>{[!p.account&&p.plan,status].filter(Boolean).map(t).join(' · ')}</small></div><div className="detailTools"><Tool icon="account" name="管理账号" action="accounts" act={()=>go('info')}/>{reload}</div></section>
     <AccountLine p={p}/>
@@ -253,21 +265,20 @@ function App(){
  const [data,setData]=useState(defaults)
  const [page,setPage]=useState('home')
  const [error,setError]=useState('')
- const [origin,setOrigin]=useState('all')
- const [loginOrigin,setLoginOrigin]=useState('add')
+ const trail=useRef([])
+ const positions=useRef(new Map())
  const [login,setLogin]=useState('')
  const [waiting,setWaiting]=useState(false)
  const [loginId,setLoginId]=useState(null)
- const [returnPage,setReturnPage]=useState('home')
  const update=data.update||{}
- const showUpdate=()=>{setReturnPage(page);go('update')}
+ const showUpdate=()=>go('update')
  const [active,setActive]=useState(0)
  const [menu,setMenu]=useState(false)
  const [open,setOpen]=useState(true)
  const [now,setNow]=useState(nowSeconds)
  const [cooldown,setCooldown]=useState('')
  const cooldownTimer=useRef(null)
- const lastHeight=useRef(0)
+ const [sizing]=useState(panelHeight)
  const {items,busy,time,used,dark,interval,strip,width,motion,hidden}=data
  const language=data.language||'auto'
  const locale=useLanguagePreference(language,data.systemLanguage)
@@ -277,18 +288,33 @@ function App(){
  useLayoutEffect(()=>{if(visible.length<2)setMenu(false)},[visible.length])
  const p=(page==='detail'?overview:items).find(q=>q.id===active)
  const canView=!!p&&!p.unavailable&&visible.some(q=>q.id===active)
- const go=value=>{setError('');if(value==='info'&&page!=='confirmLogin')setOrigin(page==='detail'?'detail':'all');setMenu(false);setPage(value)}
+ function navigate(value){
+  setError('');setMenu(false);setPage(value)
+ }
+ function go(value){
+  if(value==='home'||value==='detail')trail.current=[]
+  else if(page!==value)trail.current.push({page,active})
+  navigate(value)
+ }
+ function back(){
+  if(page==='home')return send('hide')
+  const previous=trail.current.pop()
+  if(previous)setActive(previous.active)
+  navigate(previous?.page||'home')
+ }
+ const requiresLogin=q=>grokLogin(q)||q.independent||q.id===0
  function add(q){
-  if(waiting&&(grokLogin(q)||q.independent||q.id===0))return
-  if(grokLogin(q)||q.independent||q.id===0){setLoginOrigin(page);setActive(q.id);go('confirmLogin')}
+  if(waiting&&requiresLogin(q))return
+  if(requiresLogin(q)){setActive(q.id);go('confirmLogin')}
   else if(regions[q.id])send('authorize:'+q.id)
   else send('guide:'+q.id)
  }
  const turn=id=>{setActive(id);go('detail')}
- const back=()=>{if(page==='home')send('hide');else go(page==='update'?returnPage:page==='confirmLogin'?loginOrigin:page==='info'?origin==='detail'&&canView?'detail':'all':page==='add'?'all':'home')}
- const waitingForGoogle=!busy&&items[1]?.pending&&!hidden.includes(1)
- const status=cooldown||(busy?'正在刷新…':waitingForGoogle?'AG 刷新中':data.failed?'部分读取失败':time?(items.some(connected)?stamp(time)+' 更新':'未读到额度'):'暂未更新')
- const detailStatus=cooldown||(p?.stale?'上次 '+stamp(p.updatedAt):p?.updatedAt?stamp(p.updatedAt)+(p.pending?' · 刷新中':' 更新'):status)
+ const waitingForGoogle=!busy&&items.some(q=>q.id===1&&q.pending)&&!hidden.includes(1)
+ const failed=data.failed||visible.some(q=>q.stale||q.unavailable)
+ const refreshStatus=busy?'正在刷新…':cooldown
+ const status=refreshStatus||(waitingForGoogle?'AG 刷新中':failed?'部分读取失败':time?(visible.some(connected)?stamp(time)+' 更新':'未读到额度'):'暂未更新')
+ const detailStatus=p?.stale?previous(p):cooldown||(p?.updatedAt?stamp(p.updatedAt)+(p.pending?' · 刷新中':' 更新'):status)
  function pref(key,value){
   setData(old=>({...old,[key]:value}))
   send(key+':'+Number(value))
@@ -298,10 +324,12 @@ function App(){
   setData(old=>({...old,hidden:show?old.hidden.filter(v=>v!==id):[...old.hidden,id]}))
   send('visible:'+id+':'+Number(show))
  }
- const refresh=()=>{if(!busy)send('refresh')}
+ const refresh=()=>{if(!refreshStatus)send('refresh')}
  useLayoutEffect(()=>{
   function receive(m){
-   if(m.kind==='open'){
+   if(m.kind==='heightAck')sizing.ack(m.id)
+   else if(m.kind==='open'){
+    positions.current.clear()
     setNow(nowSeconds())
     if(Number.isInteger(m.id)&&m.id>=0)turn(m.id)
     else go('home')
@@ -310,19 +338,27 @@ function App(){
     setMenu(false);setOpen(false)
    }else if(m.kind==='accountError'){setError(m.message)
    }else if(m.kind==='login'){
+    setLoginId(Number.isInteger(m.id)?m.id:null)
     setLogin(m.message)
     setWaiting(!!m.waiting)
    }else if(m.kind==='update'||m.kind==='showUpdate'){
     setData(old=>({...old,update:m.update}))
-    if(m.kind==='showUpdate'){setReturnPage('home');go('update');setOpen(true)}
+    if(m.kind==='showUpdate'){trail.current=[];navigate('update');setOpen(true)}
    }else if(m.kind==='busy'){
+    clearTimeout(cooldownTimer.current);setCooldown('')
     setData(old=>({...old,busy:true}))
    }else if(m.kind==='cooldown'){
     clearTimeout(cooldownTimer.current)
-    setCooldown(m.seconds+' 秒后可刷新')
-    cooldownTimer.current=setTimeout(()=>setCooldown(''),1600)
+    const until=Date.now()+m.seconds*1000
+    const tick=()=>{
+     const remaining=Math.ceil((until-Date.now())/1000)
+     setCooldown(remaining>0?remaining+' 秒后可刷新':'')
+     if(remaining>0)cooldownTimer.current=setTimeout(tick,1000)
+    }
+    tick()
    }else if(Array.isArray(m.items)){
-    setData(payload(m));setNow(nowSeconds());setCooldown('')
+    if(m.busy){clearTimeout(cooldownTimer.current);setCooldown('')}
+    setData(payload(m));setNow(nowSeconds())
    }
   }
   window.receive=receive
@@ -337,8 +373,8 @@ function App(){
  },[open])
  useLayoutEffect(()=>{document.documentElement.classList.toggle('dark',dark)},[dark])
  useLayoutEffect(()=>{
-  if(page==='detail'&&!canView)go(p?'info':'home')
-  if(!p&&page==='info')go('all')
+  if(page==='detail'&&!canView)navigate(p?'info':'home')
+  if(!p&&page==='info')navigate('all')
  },[page,p,canView])
  useEffect(()=>{
   const key=e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!e.repeat&&!menu)back()}
@@ -357,7 +393,7 @@ function App(){
    let h=page==='home'?Math.min(max,content):content
    for(const el of shell.querySelectorAll(':scope > :is(header,footer,nav,.detailActions)'))h+=el.offsetHeight
    h=Math.max(145,Math.min(670,Math.ceil(h)+2))
-   if(lastHeight.current!==h){lastHeight.current=h;send('height:'+h)}
+   sizing.fit(shell,h,data.surfaceLimit,motion)
   }
   measure()
   const observer=new ResizeObserver(measure)
@@ -365,9 +401,12 @@ function App(){
   window.addEventListener('resize',measure)
   return()=>{observer.disconnect();window.removeEventListener('resize',measure)}
  },[open,page,active,data])
+ useLayoutEffect(()=>()=>sizing.reset(),[open,sizing])
  const tabs=<GlassTabs aria-label={t('显示额度')} className="mode" size="sm" value={used?'used':'left'} options={modes.map(m=>({...m,label:t(m.label)}))} onValueChange={v=>pref('used',v==='used')}/>
- const reload=<Tool icon="refresh" action="refresh" name="刷新额度" cl={busy?'spin':''} act={refresh}/>
- const loginStatus=login&&<div className="line"><span role="status">{t(login)}</span>{waiting&&<Action data-act="cancelLogin" onClick={()=>send('cancelLogin')}>{t('取消登录')}</Action>}</div>
+ const reload=<Tool icon="refresh" action="refresh" name={refreshStatus||'刷新额度'} cl={busy?'spin':''} disabled={!!refreshStatus} act={refresh}/>
+ const rescan=<Action data-act="refresh" disabled={!!refreshStatus} onClick={refresh}><span role="status">{t(refreshStatus||'重新检测')}</span></Action>
+ const loginPlatform=items.find(q=>q.id===loginId)
+ const loginStatus=login&&<div className="line loginStatus"><span role="status">{[loginPlatform?.name,login].filter(Boolean).map(t).join(' · ')}</span>{waiting&&loginPlatform&&<Action data-act="cancelLogin" onClick={()=>send('cancelLogin:'+loginId)}>{t('取消登录')}</Action>}</div>
  const empty=<div className="empty">{t(busy||waitingForGoogle?'正在读取本机额度…':'暂无可显示的额度')}<small>{t(busy||waitingForGoogle?'':'我的 AI · 连接状态')}</small></div>
  const title={all:'我的 AI',settings:'显示设置',about:'关于',info:p?.name,update:'版本更新',add:'添加账号',confirmLogin:p?.id===6?'登录 Grok':t('添加账号')+' · '+t(p?.name)}
  const toolbar=<header><h1><Mark/>Qrow</h1>{update.tag&&<Tool action="update" icon="update" name={'更新至 '+update.tag} cl="newRelease" act={showUpdate}/>}{tabs}<Tool action="theme" icon={dark?'sun':'moon'} name="切换主题" act={()=>pref('dark',!dark)}/><Tool action="settings" icon="gear" name="显示设置" act={()=>go('settings')}/></header>
@@ -387,13 +426,13 @@ function App(){
     {page==='all'&&<>{waiting&&loginStatus}<Action data-act="add" onClick={()=>go('add')}>{t('添加账号')}<Icon n="next"/></Action></>}
     {page==='add'&&<>
      {loginStatus}
-     {items.map(q=><Action key={q.id} data-act={'add:'+q.id} onClick={()=>add(q)}><Logo id={q.id}/>{t(q.name)}<small>{t(grokLogin(q)?'登录 Grok':q.independent||q.id===0?'独立登录':regions[q.id]?'本机授权':'登录指引 ↗')}</small></Action>)}
-     <Action onClick={()=>{refresh();go('all')}}>{t('重新检测')}</Action>
+     {items.map(q=><Action key={q.id} data-act={'add:'+q.id} disabled={waiting&&requiresLogin(q)} onClick={()=>add(q)}><Logo id={q.id}/>{t(q.name)}<small>{t(grokLogin(q)?'登录 Grok':q.independent||q.id===0?'独立登录':regions[q.id]?'本机授权':'登录指引 ↗')}</small></Action>)}
+     {rescan}
     </>}
     {page==='confirmLogin'&&<section className="release">
      {p?.id===6?<p>{t('使用官方浏览器登录。完成后将更新 Grok CLI 的当前账号。')}</p>:<p>{t('用独立目录登录 {name}，保留当前账号。登录时请保持 Qrow 运行。').replace('{name}',p?.name)}</p>}
      <div className="line"><Action onClick={back}>{t('取消')}</Action>
-      <Action className="accent" data-act="addAccount" onClick={()=>{setLoginId(p.id);setLogin('正在打开登录…');go(loginOrigin);send('addAccount:'+p.id)}}>{t('继续登录')}</Action>
+      <Action className="accent" data-act="addAccount" onClick={()=>{setLoginId(p.id);setLogin('正在打开登录…');back();send('addAccount:'+p.id)}}>{t('继续登录')}</Action>
      </div>
     </section>}
     {page==='update'&&<section className="release">
@@ -419,8 +458,8 @@ function App(){
     {page==='info'&&p&&<>
      {canView&&connected(p)&&<Action onClick={()=>turn(p.id)}>{t('查看'+(p.id===7?'余额':p.credits&&!p.rows.length?'积分':'额度'))}<Icon n="next"/></Action>}
      {error&&<p role="alert">{t(error)}</p>}
-     {(waiting||p.id===loginId)&&loginStatus}
-     <Connect {...{p,refresh,used,now,busy:busy||items.some(q=>q.pending),add:()=>add(p)}}/>
+     {p.id===loginId?loginStatus:waiting&&requiresLogin(p)&&loginPlatform&&<p role="status">{t(loginPlatform.name)} · {t(login)}</p>}
+     <Connect {...{p,rescan,used,now,busy:busy||items.some(q=>q.pending),add:()=>add(p),loginBlocked:waiting&&requiresLogin(p)}}/>
     </>}
     {page==='settings'&&<>
      <p>{t('弹窗宽度')}</p><Choices label="弹窗宽度" options={['自动','宽版','紧凑','窄版']} value={Math.max(0,widthValues.indexOf(width))} change={i=>pref('width',widthValues[i])}/>
@@ -440,8 +479,8 @@ function App(){
      <Action data-act="all" onClick={()=>go('all')}>{t('我的 AI')} <Icon n="next"/></Action>
      <Action data-act="updates" aria-pressed={data.updates!==false} onClick={()=>pref('updates',data.updates===false)}>{t('自动检查更新')}<Switch on={data.updates!==false}/></Action>
      <Action data-act="checkUpdate" disabled={update.checking} onClick={()=>update.tag?showUpdate():send('checkUpdate')}>{t('检查更新')}<small role="status">{t(update.checking?'正在检查…':update.tag||update.message||update.version)}</small></Action>
-     <Action onClick={()=>go('about')}>{t('关于')} <Icon n="next"/></Action>
-     <div className="line"><Action data-act="refresh" onClick={refresh}>{t('重新检测')}</Action><Action data-act="quit" onClick={()=>send('quit')}>{t('退出程序')}</Action></div>
+     <Action data-act="about" onClick={()=>go('about')}>{t('关于')} <Icon n="next"/></Action>
+     <div className="line">{rescan}<Action data-act="quit" onClick={()=>send('quit')}>{t('退出程序')}</Action></div>
     </>}
     {page==='about'&&<div className="about"><Mark/><h2>Qrow</h2><p>{update.version||'1.0'} · Windows 11</p></div>}
    </div></div>
@@ -453,7 +492,7 @@ function App(){
   <div className="frame">
    <GlassCard className={'quota-shell shell '+(page==='home'?'main':detail?'details':'other')} {...glass}>
     <span className="dust" aria-hidden="true"/>
-    {page==='home'?home():detail?<Details {...{p,visible,used,now,toolbar,reload,go,turn,menu,setMenu,motion}} status={detailStatus}/>:other()}
+    {page==='home'?home():detail?<Details {...{p,visible,used,now,toolbar,reload,go,turn,menu,setMenu,motion,positions}} status={detailStatus}/>:other()}
    </GlassCard>
   </div>
  </div>

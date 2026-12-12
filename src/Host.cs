@@ -380,7 +380,13 @@ internal sealed partial class Popup:Form {
         }
         // The native child repaints before Chromium resumes after Show(). Match
         // DWM's black glass surface (or the solid fallback) during that frame.
-        web.Dock=DockStyle.Fill;web.BackColor=BackColor;web.DefaultBackgroundColor=Color.Transparent;Controls.Add(web);
+        // Keep the compositor surface at a constant height. Moving its top
+        // relative to the HWND keeps its bottom fixed on screen even when
+        // WebView2 is still presenting the previous frame.
+        web.BackColor=BackColor;web.DefaultBackgroundColor=Color.Transparent;Controls.Add(web);
+        ClientSizeChanged+=(s,e)=>AlignSurface();
+        HandleCreated+=(s,e)=>AlignSurface();
+        DpiChanged+=(s,e)=>BeginInvoke((Action)(()=>{if(!closing){AlignSurface();Sync();}}));
         BackColorChanged+=(s,e)=>web.BackColor=BackColor;
         Shown+=Start;
         Deactivate+=(s,e)=>{if(!Host.Check&&ready&&Visible&&!closing&&!authorizing)Collapse();};
@@ -493,22 +499,24 @@ internal sealed partial class Popup:Form {
         }catch{TrayLabel("本次偏好未保存");}
     }
     SignIn.Attempt activeLogin;
+    int activeLoginId=-1;
     async void StartLogin(int id){
         if(Host.Check||!Visible||closing)return;
+        if(activeLogin!=null){Send(new{kind="login",id=activeLoginId,message="登录进行中",waiting=true});return;}
         if(id==6){
             if(!items.Any(p=>p.id==6&&!p.pending&&p.note=="需登录 Grok CLI")){
-                Send(new{kind="login",message="登录状态已变化，请重新检测",waiting=false});return;
+                Send(new{kind="login",id,message="登录状态已变化，请重新检测",waiting=false});return;
             }
         }else if(!SignIn.Independent(id))return;
         var attempt=SignIn.Begin();
-        if(attempt==null){Send(new{kind="login",message="登录进行中",waiting=true});return;}
-        activeLogin=attempt;
-        Send(new{kind="login",message="等待登录…",waiting=true});
+        if(attempt==null){Send(new{kind="login",id,message="登录进行中",waiting=false});return;}
+        activeLogin=attempt;activeLoginId=id;
+        Send(new{kind="login",id,message="等待登录…",waiting=true});
         _=Task.Run(()=>attempt.Run(id));
         var message=await attempt.Result;
         if(closing||activeLogin!=attempt)return;
-        activeLogin=null;
-        Send(new{kind="login",message,waiting=false});
+        activeLogin=null;activeLoginId=-1;
+        Send(new{kind="login",id,message,waiting=false});
         if(message=="已登录")await RefreshAccount(id,id==6);
     }
     readonly HashSet<int> accountReads=new HashSet<int>();
@@ -571,10 +579,10 @@ internal sealed partial class Popup:Form {
             case "refresh":RefreshData();break;
             case "checkUpdate":CheckUpdate(true);break;
             case "cancelUpdate":download?.Cancel();break;
-            case "cancelLogin":if(Visible)activeLogin?.Cancel();break;
             case "quit":Close();break;
             default:
-                if(msg.StartsWith("display:",StringComparison.Ordinal)||msg.StartsWith("detach:",StringComparison.Ordinal))AccountAction(msg);
+                if(msg=="cancelLogin:"+activeLoginId){if(Visible)activeLogin?.Cancel();}
+                else if(msg.StartsWith("display:",StringComparison.Ordinal)||msg.StartsWith("detach:",StringComparison.Ordinal))AccountAction(msg);
                 else if(msg.StartsWith("addAccount:",StringComparison.Ordinal)&&int.TryParse(msg.Substring(11),out int loginId))StartLogin(loginId);
                 else if(msg.StartsWith("installUpdate:",StringComparison.Ordinal))InstallUpdate(msg.Substring(14));
                 else if(msg.StartsWith("usagePage:",StringComparison.Ordinal)&&int.TryParse(msg.Substring(10),out int page)){
@@ -588,9 +596,12 @@ internal sealed partial class Popup:Form {
                     if(!Host.Check&&!authorizing)BeginInvoke(new Action(()=>Authorize(provider)));
                 }else if(msg.StartsWith("region:")&&int.TryParse(msg.Substring(7),out int region)&&region>=0&&region<Readers.Routes.Length){
                     if(!Host.Check)try{Process.Start(Readers.Routes[region].Console);}catch{}
-                }else if(msg.StartsWith("height:")&&int.TryParse(msg.Substring(7),out int h)){
+                }else if(msg.StartsWith("height:",StringComparison.Ordinal)){
+                    var parts=msg.Split(':');
+                    if(!int.TryParse(parts[1],out int h))return;
                     desired=Math.Max(145,Math.Min(h,670));
                     if(ready){if(Host.Check)ResizeCheck();else Place();}
+                    if(parts.Length==3&&int.TryParse(parts[2],out var seq))Send(new{kind="heightAck",id=seq});
                 }else if(msg.StartsWith("link:")&&int.TryParse(msg.Substring(5),out int i)&&i>=0){
                     var link=items.FirstOrDefault(q=>q.id==i)?.action;
                     if(!Host.Check&&link?.StartsWith("https://")==true)try{Process.Start(link);}catch{}
@@ -601,13 +612,15 @@ internal sealed partial class Popup:Form {
     }
     async void Authorize(int id){
         if(authorizing||closing||!Visible||accountReads.Count!=0||!items.Any(q=>q.id==id))return;
+        int[] changed;
         authorizing=true;
         try{
             using(var dialog=new PlanDialog(id,dark)){
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                changed=dialog.ChangedPlatforms.ToArray();
             }
         }finally{authorizing=false;}
-        await RefreshAccount(id,true);
+        await Task.WhenAll(changed.Select(platform=>RefreshAccount(platform,true)));
     }
     int generation;
     readonly GoogleFlight googleFlight=new GoogleFlight();
@@ -618,9 +631,17 @@ internal sealed partial class Popup:Form {
         ClientSize=new Size((int)Math.Ceiling(410*ScaleFactor),(int)Math.Ceiling(desired*ScaleFactor));
     }
     void Send(object data){if(ready&&!closing)web.CoreWebView2.PostWebMessageAsJson(Readers.Json(data));}
+    int SurfaceLimit=>Math.Max(145,Math.Min(670,(int)Math.Floor((Screen.PrimaryScreen.WorkingArea.Height-22)/ScaleFactor)));
+    void AlignSurface(){
+        if(!IsHandleCreated||closing)return;
+        int surface=(int)Math.Ceiling(SurfaceLimit*ScaleFactor);
+        web.SetBounds(0,ClientSize.Height-surface,ClientSize.Width,surface);
+    }
     void Sync(){
         foreach(var root in items)choices.Apply(root);
-        Send(new{items,busy,language,systemLanguage=Locale.SystemCode,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed=missing.Any(id=>!hidden.Contains(id))});
+        var failed=items.Any(p=>!hidden.Contains(p.id)&&(p.unavailable||p.Display().stale||
+            (missing.Contains(p.id)&&!p.Display().HasValue())));
+        Send(new{items,busy=busy||accountReads.Count!=0,surfaceLimit=SurfaceLimit,language,systemLanguage=Locale.SystemCode,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed});
     }
     void CheckRefresh(){
         if(busy||closing||authorizing||accountReads.Count!=0)return;
@@ -706,8 +727,6 @@ internal sealed partial class Popup:Form {
             // A bottom-anchored resize must not copy the old rounded surface.
             const uint noCopyBits=0x100,noZOrder=4,noActivate=16;
             if(!SetWindowPos(Handle,IntPtr.Zero,rect.X,rect.Y,rect.Width,rect.Height,noCopyBits|noZOrder|noActivate))Bounds=rect;
-            Invalidate(true);
-            Update();
         }
     }
     // Reuse the last rendered frame on a switch. Do not wait for UI Automation

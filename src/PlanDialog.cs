@@ -35,7 +35,7 @@ internal sealed class PlanDialog:Form {
     static string ProblemName(LocalData.PlanKeyProblem problem)=>Locale.T(problem.Route.Label)+" · "+SlotName(problem.Slot);
     int selected,slot;
     LocalData.PlanKeyProblem repair;
-    bool authorizationChanged;
+    internal readonly System.Collections.Generic.HashSet<int> ChangedPlatforms=new System.Collections.Generic.HashSet<int>();
     string error="";
     Color Ink=>night?Color.FromArgb(240,245,255):Color.FromArgb(23,41,67);
     Color Sub=>night?Color.FromArgb(197,214,235):Color.FromArgb(66,87,112);
@@ -123,7 +123,7 @@ internal sealed class PlanDialog:Form {
         CancelButton=cancel;AcceptButton=save;
         save.Click+=(s,e)=>Change(false);forget.Click+=(s,e)=>Change(true);
         SelectRegion(0);
-        FormClosing+=(s,e)=>{secret.Clear();if(authorizationChanged)DialogResult=DialogResult.OK;};
+        FormClosing+=(s,e)=>{secret.Clear();if(ChangedPlatforms.Count>0)DialogResult=DialogResult.OK;};
         Shown+=(s,e)=>{
             Backdrop.Apply(this,night);
             if(linked[slot])accounts[slot].Focus();else secret.Focus();
@@ -222,7 +222,7 @@ internal sealed class PlanDialog:Form {
             if(!dialog.Locate(problem)){Error(Locale.T("授权状态已变化，请重试。"));return;}
             if(dialog.ShowDialog(this)!=DialogResult.OK)return;
         }
-        authorizationChanged=true;
+        ChangedPlatforms.Add(problem.Route.Id);
         if(Selected==problem.Route)SelectRegion(selected);
         Error(string.Format(Locale.T("{0} 已断开，请重新保存授权。"),label));
     }
@@ -253,6 +253,7 @@ internal sealed class PlanDialog:Form {
             if(repair!=null){
                 if(!remove||!LocalData.DisconnectDamaged(LocalData.Folder,repair)){Error(Locale.T("此授权已变化，未断开。"));return;}
             }else LocalData.SetPlanKey(LocalData.Folder,LocalData.PlanVariable(Selected.Variable,slot),remove?null:secret.Text.Trim(),adding:!remove);
+            ChangedPlatforms.Add(Selected.Id);
             DialogResult=DialogResult.OK;
         }catch(LocalData.PlanKeyProblem problem){
             OfferRepair(problem);

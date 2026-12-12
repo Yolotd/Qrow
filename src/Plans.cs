@@ -134,6 +134,10 @@ internal static partial class Readers {
             if(result.account!="")dest.account=dest.account==""?result.account:dest.account+" · "+result.account;
             dest.accountKey+=(a.identity??"invalid-"+a.route.Variable);
             dest.displayKey+=a.tag;
+            dest.planOwner=result.accountKey;
+            // The region and slot label survive a timeout even when the
+            // upstream email is missing. Match only verified credentials.
+            dest.slotLabelOnly=a.identity!=null&&a.tag!=""&&result.account==""&&result.accountKey=="";
             if(p.id==10)dest.credits=result.credits;
             if(p.id==7){
                 dest.balances=result.balances;dest.note=result.note;dest.plan=result.plan;
@@ -284,7 +288,12 @@ internal static partial class Readers {
     public static void Glm(Provider p,string json) {
         var data=Get(Parse(json),"data");
         p.plan=Subscription(data,"level","planName","plan");
-        foreach(var w in Items(data,"limits")){
+        // Preserve five-hour/weekly selection in Primary. Break ties by
+        // category, independently of the API's response order.
+        foreach(var w in Items(data,"limits").OrderBy(item=>{
+            var kind=Str(item,"type");
+            return kind=="TOKENS_LIMIT"?0:kind=="CREDIT_LIMIT"?1:2;
+        })){
             string type=Str(w,"type");
             if(type!="TOKENS_LIMIT"&&type!="CREDIT_LIMIT"&&type!="TIME_LIMIT")continue;
             var percent=Number(w,"percentage");
@@ -294,7 +303,8 @@ internal static partial class Readers {
             string period=type=="TIME_LIMIT"&&unit==5&&count==1?"每月":
                 unit==3&&count==5?"5 小时":
                 unit==6&&count==1||unit==1&&count==7?"每周":"当前周期";
-            Add(p,"glm-"+WindowId(type+"-"+period+(period=="当前周期"?unit?.ToString(CultureInfo.InvariantCulture):""),period=="当前周期"?count:null),type=="TIME_LIMIT"?"MCP":"Coding Plan",period,remaining,Millis(w,"nextResetTime"));
+            var group=type=="TOKENS_LIMIT"?"Token":type=="CREDIT_LIMIT"?"积分":"MCP";
+            Add(p,"glm-"+WindowId(type+"-"+period+(period=="当前周期"?unit?.ToString(CultureInfo.InvariantCulture):""),period=="当前周期"?count:null),group,period,remaining,Millis(w,"nextResetTime"));
         }
     }
     // Optional field only. Never send a plan key to a separate membership endpoint.

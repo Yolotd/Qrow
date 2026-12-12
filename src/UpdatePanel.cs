@@ -10,7 +10,7 @@ using System.Windows.Forms;
 namespace Quota {
 internal sealed partial class Popup {
     bool automaticUpdates=true,checkingUpdate;
-    long updateDue=Readers.Now+25,manualDue;
+    long updateDue=Readers.Now+25,manualDue,cleanupDue=Readers.Now+25;
     string lastNotice="",updateMessage="";
     ReleaseInfo available;
     CancellationTokenSource download;
@@ -20,7 +20,12 @@ internal sealed partial class Popup {
     };
     void SendUpdate(){if(!closing)Send(new{kind="update",update=UpdateState()});}
     void CheckAutomaticUpdate(){
-        if(!Host.Check&&ready&&automaticUpdates&&Readers.Now>=updateDue)CheckUpdate(false);
+        if(Host.Check||!ready||closing)return;
+        if(download==null&&Readers.Now>=cleanupDue){
+            cleanupDue=Readers.Now+3600;
+            _=Task.Run(()=>Updates.PruneDownloads(LocalData.Folder));
+        }
+        if(automaticUpdates&&Readers.Now>=updateDue)CheckUpdate(false);
     }
     async void CheckUpdate(bool manual){
         if(Host.Check||closing||checkingUpdate||download!=null)return;

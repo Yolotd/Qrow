@@ -9,6 +9,34 @@ internal static class UpdateTests {
     static void Reject(Action action){
         try{action();throw new Exception("Unsafe release accepted");}catch(InvalidDataException){}
     }
+    static void TestPrune(string installer){
+        var root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"cache-test-"+Guid.NewGuid().ToString("N"));
+        var folder=Path.Combine(root,"Updates");
+        var subfolder=Path.Combine(folder,"keep");
+        Directory.CreateDirectory(subfolder);
+        string Cached(string dir)=>Path.Combine(dir,"Qrow-"+Guid.NewGuid().ToString("N")+".exe");
+        string stale=Cached(folder),locked=Cached(folder),fresh=Cached(folder),foreign=Cached(folder),otherApp=Cached(folder);
+        string named=Path.Combine(folder,"Qrow-Setup.exe"),nested=Cached(subfolder),outside=Cached(root);
+        try{
+            foreach(string copy in new[]{stale,locked,fresh,named,nested,outside})File.Copy(installer,copy);
+            File.Copy(typeof(UpdateTests).Assembly.Location,otherApp);
+            File.WriteAllText(foreign,"not a setup file");
+            foreach(string path in new[]{stale,locked,foreign,otherApp,named,nested,outside})
+                File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddMinutes(-5));
+            File.SetLastWriteTimeUtc(fresh,DateTime.UtcNow);
+            using(var hold=File.Open(locked,FileMode.Open,FileAccess.Read,FileShare.None)){
+                Updates.PruneDownloads(root);
+                Check(!File.Exists(stale)&&File.Exists(locked));
+            }
+            Updates.PruneDownloads(root);
+            Check(!File.Exists(locked));
+            foreach(string kept in new[]{fresh,foreign,otherApp,named,nested,outside})Check(File.Exists(kept));
+        }finally{
+            foreach(string path in new[]{stale,locked,fresh,foreign,otherApp,named,nested,outside})File.Delete(path);
+            Directory.Delete(subfolder);Directory.Delete(folder);Directory.Delete(root);
+        }
+        Console.WriteLine("Update cache PASS: old installer, lock and retry, fresh download, foreign files and nested paths");
+    }
     public static void Main(string[] args){
         var v=new Version(1,0,0,0);
         Check(Updates.ParseTag("v1.0")==v&&Updates.ParseTag("1.0.10")>Updates.ParseTag("1.0.2"));
@@ -26,6 +54,7 @@ internal static class UpdateTests {
         Check(info.Notes=="Updates");
         using(var s=File.OpenRead(file))Updates.Verify(info,s);
         Updates.VerifyInstaller(info,file);
+        TestPrune(file);
         Reject(()=>Updates.Parse(json.Replace("false","true"),older));
         Reject(()=>Updates.Parse(json.Replace("github.com","example.invalid"),older));
         Reject(()=>Updates.Parse(json.Replace("sha256:",""),older));
