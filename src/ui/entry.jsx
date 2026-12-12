@@ -97,9 +97,10 @@ function Summary({p,used,now,view}){
   {p.stale&&<ReadingState p={p}/>}
  </button>
 }
-function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu}){
+function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu,docked=false}){
  const [width,setWidth]=useState(innerWidth)
  const [listHeight,setListHeight]=useState(335)
+ const [menuGap,setMenuGap]=useState(33)
  const nav=useRef(null)
  const tabCount=width>=380?5:width>=316?4:3
  const top=visible.slice(0,tabCount)
@@ -107,34 +108,46 @@ function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu}){
  function measureMenu(){
   const trigger=nav.current?.querySelector('.moreBtn')
   if(!trigger)return setMenu(false)
-  const top=trigger.closest('.quota-shell').getBoundingClientRect().top
-  setListHeight(Math.max(37,Math.floor(trigger.getBoundingClientRect().top-top-12-10-52)))
+  const shell=trigger.closest('.quota-shell')
+  const top=Math.max(0,shell.getBoundingClientRect().top)
+  const boundary=nav.current.getBoundingClientRect().top
+  // Native controls own the last 82px. Leave the list, including its
+  // final clickable row, entirely above the separate bottom surface.
+  setMenuGap(Math.ceil(trigger.getBoundingClientRect().top-boundary)+7)
+  const space=boundary-top-7-12-52
+  setListHeight(Math.max(25,Math.min(335,Math.floor(space))))
  }
  useLayoutEffect(()=>{
   const resize=()=>{setWidth(innerWidth);if(menu)measureMenu()}
   window.addEventListener('resize',resize)
-  if(menu)measureMenu()
-  return()=>window.removeEventListener('resize',resize)
+  const observer=new ResizeObserver(measureMenu)
+  if(menu){
+   measureMenu()
+   observer.observe(nav.current.closest('.quota-shell'))
+   observer.observe(nav.current)
+  }
+  return()=>{observer.disconnect();window.removeEventListener('resize',resize)}
  },[menu,tabCount,visible.length])
  return <nav ref={nav} aria-label={t('切换平台')}>
   <Tool icon="back" name="返回总览" action="home" act={back}/>
-  <GlassTabs aria-label={t('平台')} className="platformTabs" size="sm" value={String(p.id)} onValueChange={v=>turn(Number(v))}
+  <GlassTabs staticHighlight aria-label={t('平台')} className="platformTabs" size="sm" value={String(p.id)} onValueChange={v=>turn(Number(v))}
    options={top.map(q=>({value:String(q.id),'aria-label':t(q.name),label:<span className="provider" title={t(q.name)}>
     <Logo id={q.id}/><span className="tabName" data-name={shortNames[q.id]}/>
     {!q.unavailable&&primary(q)?<Rail r={primary(q)} {...{used,now}}/>:<span className="balanceSpacer"/>}
    </span>}))}/>
-  {visible.length>tabCount&&<Popover open={menu} onOpenChange={v=>{if(v)measureMenu();setMenu(v)}}>
+  {visible.length>tabCount&&(docked?<Tool icon="more" cl="moreBtn" name="更多平台" action="more" act={()=>send('more')}/>:<Popover open={menu} onOpenChange={v=>{if(v)measureMenu();setMenu(v)}}>
    <PopoverTrigger className="tool moreBtn action" aria-label={t('更多平台')}><ButtonGlass/><Icon n="more"/></PopoverTrigger>
-   <PopoverContent side="top" align="end" sideOffset={12} collisionPadding={8} style={{'--list-height':listHeight+'px'}} className={'platformPopup'+(motion?'':' still')}>
+   <PopoverContent side="top" align="end" sideOffset={menuGap} collisionPadding={8} style={{'--list-height':listHeight+'px'}} className={'platformPopup'+(motion?'':' still')}>
     <PopoverTitle>{t('全部平台')}<span>{t(used?'已用':'剩余')}</span></PopoverTitle>
     <div className="pop scroll">{visible.map(q=>{
      const quota=!q.unavailable&&primary(q),value=quota&&amount(quota,used,now)
-     return <Action key={q.id} onClick={()=>turn(q.id)}><Logo id={q.id}/>{t(q.name)}
+     return <Action key={q.id} onClick={()=>turn(q.id)} title={q.stale?t(previous(q)):undefined}><Logo id={q.id}/>{t(q.name)}
+      {q.stale&&!q.unavailable&&<em className="oldReading" aria-label={t(previous(q))}>≈</em>}
       {q.unavailable?<span>—</span>:quota?<><span>{t(quota.period)}</span><b>{value==null?'—':percent(value)+'%'}</b></>:<Balances p={q}/>}
      </Action>
     })}</div>
    </PopoverContent>
-  </Popover>}
+  </Popover>)}
  </nav>
 }
 function AccountLine({p,includePlan=false}){
@@ -205,6 +218,7 @@ function QuotaGroups({p,used,now}){
 }
 function Alternate({p,used,now,title='默认目录'}){
  return <section className="alternate"><h3>{t(p.id>=7?p.account||title:title)}</h3>{!(p.id>=7)&&<AccountLine p={p.id===2&&p.note==='未订阅'?{...p,plan:''}:p} includePlan/>}
+  {p.stale&&<ReadingState p={p}/>}
   {p.credits&&<div className="line funds"><span>{t('剩余积分')}</span><strong className="balance">{p.credits}</strong></div>}
   {p.balances?.map(b=><div className="line funds" key={b.currency}><span>{t('余额')}</span><strong className="balance">{money(b)}</strong></div>)}
   {p.note&&<p className="note">{t(p.note)}</p>}
@@ -260,6 +274,34 @@ function Transparency({value,enabled,save}){
    onInput={e=>preview(e.currentTarget.valueAsNumber)} onPointerUp={e=>{if(e.currentTarget.valueAsNumber===value)preview(null)}} onPointerCancel={()=>preview(null)} onBlur={()=>preview(null)}/>
   <span aria-hidden="true">{enabled?level+'%':t('已关闭')}</span>
  </label>
+}
+// The native bottom surface needs only labels and primary progress.
+// All state changes and the overflow menu stay in the main document.
+function Dock(){
+ const [model,setModel]=useState(null)
+ useLayoutEffect(()=>{
+  const receive=e=>setModel(JSON.parse(e.data))
+  const keys=e=>{if(e.key==='Escape'&&!e.repeat)send('escape')}
+  host.addEventListener('message',receive)
+  window.addEventListener('keydown',keys)
+  send('ready')
+  return()=>{host.removeEventListener('message',receive);window.removeEventListener('keydown',keys)}
+ },[])
+ useLanguagePreference(model?.locale||'zh-Hans')
+ useLayoutEffect(()=>{
+  document.documentElement.classList.toggle('dark',!!model?.dark)
+  document.documentElement.lang=model?.locale||'zh-Hans'
+ },[model?.dark,model?.locale])
+ if(!model)return null
+ const {active,page,motion,used,now,visible,status,total,refreshStatus,busy,tint}=model
+ const p=visible.find(q=>q.id===active)
+ return <div className={'stage native dockSurface'+(motion?'':' still')} data-surface="轻透" style={{'--transparency':tint}}>
+  <div className="frame"><div className={'quota-shell shell '+(page==='home'?'main':'details')}>
+   {page==='home'?<footer><Action data-act="all" className="manage" onClick={()=>send('all')}>{t('我的 AI')} <span>{visible.length}/{total}</span><Icon n="next"/></Action><small>{t(status)}</small><Tool icon="refresh" action="refresh" name={refreshStatus||'刷新额度'} cl={busy?'spin':''} disabled={!!refreshStatus} act={()=>send('refresh')}/></footer>:
+    p&&visible.length>1?<PlatformNav docked {...{p,visible,used,now,motion}} back={()=>send('home')} turn={id=>send(String(id))}/>:
+    <footer><Action data-act="home" onClick={()=>send('home')}><Icon n="back"/>{t('返回总览')}</Action></footer>}
+  </div></div>
+ </div>
 }
 function App(){
  const [data,setData]=useState(defaults)
@@ -325,9 +367,32 @@ function App(){
   send('visible:'+id+':'+Number(show))
  }
  const refresh=()=>{if(!refreshStatus)send('refresh')}
+ const dockAction=useRef(null)
+ dockAction.current=action=>{
+  if(!open)return
+  if(action==='escape'){if(menu)setMenu(false);else back();return}
+  if(page==='home'){
+   if(action==='all')go('all')
+   if(action==='refresh')refresh()
+  }else if(page==='detail'){
+   if(action==='home')go('home')
+   else if(action==='more')document.querySelector('nav .moreBtn')?.click()
+   else if(visible.some(q=>String(q.id)===action))turn(Number(action))
+  }
+ }
+ const dockModel=data.dockReady&&open&&(page==='home'||page==='detail'&&canView)?JSON.stringify({
+  locale,dark,active,page,motion,used,now,status,total:items.length,refreshStatus,busy,
+  tint:data.glassEnabled?data.transparency/100:0,
+  visible:visible.map(q=>{
+   const r=!q.unavailable&&primary(q)
+   return {id:q.id,name:q.name,rows:r?[{left:r.left,reset:r.reset,pending:r.pending}]:[]}
+  })
+ }):''
+ useLayoutEffect(()=>{if(data.dockReady)send('dock:'+dockModel)},[dockModel,data.dockReady])
  useLayoutEffect(()=>{
   function receive(m){
-   if(m.kind==='heightAck')sizing.ack(m.id)
+   if(m.kind==='dockAction')dockAction.current(m.action)
+   else if(m.kind==='heightAck')sizing.ack(m.id)
    else if(m.kind==='open'){
     positions.current.clear()
     setNow(nowSeconds())
@@ -413,7 +478,7 @@ function App(){
  function home(){
   return <>
    {toolbar}
-   <div className="scroll content"><div className="natural list">{visible.length?
+   <div key="home" className="scroll content"><div className="natural list">{visible.length?
     visible.map(q=><Summary key={q.id} p={q} {...{now,used}} view={()=>turn(q.id)}/>):empty}
    </div></div>
    <footer><Action data-act="all" className="manage" onClick={()=>go('all')}>{t('我的 AI')} <span>{visible.length}/{items.length}</span><Icon n="next"/></Action><small>{t(status)}</small>{reload}</footer>
@@ -422,7 +487,7 @@ function App(){
  function other(){
   return <>
    <header><Tool action="back" icon="back" name="返回" act={back}/><h1>{t(title[page])}</h1><Action data-act="home" onClick={()=>go('home')}>{t('完成')}</Action></header>
-   <div className="scroll content"><div className="natural forms">
+   <div key={page} className="scroll content"><div className="natural forms">
     {page==='all'&&<>{waiting&&loginStatus}<Action data-act="add" onClick={()=>go('add')}>{t('添加账号')}<Icon n="next"/></Action></>}
     {page==='add'&&<>
      {loginStatus}
@@ -488,7 +553,7 @@ function App(){
  }
  if(!open)return null
  const detail=page==='detail'&&canView
- return <div className={'stage native'+(motion?'':' still')} data-surface="轻透" style={{'--transparency':data.glassEnabled?data.transparency/100:0}}>
+ return <div className={'stage native'+(data.dockReady?' topSurface':'')+(motion?'':' still')} data-surface="轻透" style={{'--transparency':data.glassEnabled?data.transparency/100:0}}>
   <div className="frame">
    <GlassCard className={'quota-shell shell '+(page==='home'?'main':detail?'details':'other')} {...glass}>
     <span className="dust" aria-hidden="true"/>
@@ -497,4 +562,4 @@ function App(){
   </div>
  </div>
 }
-createRoot(document.getElementById('panel')).render(<App/>)
+createRoot(document.getElementById('panel')).render(document.documentElement.hasAttribute('data-dock')?<Dock/>:<App/>)

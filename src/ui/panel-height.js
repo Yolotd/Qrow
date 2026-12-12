@@ -1,7 +1,8 @@
 import {send} from './live'
 
 // One animation per popup, independent of React rerenders and data refreshes.
-// The web surface stays anchored at the bottom of the native clipping window.
+// Keep only one pending host acknowledgement. The separate bottom surface
+// never needs to be laid out as the native document viewport changes.
 export function panelHeight(){
  let displayed=0,goal=0,frame=0,posted=0,waiting=null,serial=0
  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
@@ -26,7 +27,7 @@ export function panelHeight(){
   goal=next
   const start=displayed,at=performance.now()
   const distance=Math.abs(next-start)
-  const duration=Math.max(165,Math.min(460,distance*1.3))
+  const duration=Math.max(165,Math.min(320,125+distance*.55))
   let last=at,elapsed=0
   function commit(height,nextFrame){
    if(posted!==height){
@@ -44,7 +45,7 @@ export function panelHeight(){
    if(!shell.isConnected)return
    // Bound a dropped frame and ease only the ends of the trip. Long
    // switches otherwise race through the middle on busy desktop sessions.
-   elapsed+=Math.max(0,Math.min(time-last,20))
+   elapsed+=Math.max(0,Math.min(time-last,38))
    last=Math.max(last,time)
    const t=animate&&!reduced.matches?Math.min(1,elapsed/duration):1
    const ease=t<.15 ? t*t/.3 : t>.85 ? .85-(1-t)*(1-t)/.3 : t-.075

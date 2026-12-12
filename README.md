@@ -1,19 +1,27 @@
+<h1 align="center">Qrow</h1>
+<p align="center"><strong>Windows 11 任务栏上的 AI 额度与余额</strong></p>
+<p align="center">
+  <a href="https://yolotd.github.io/Qrow/"><strong>官网</strong></a>　 ·　 <a href="docs/build.md">构建与安装</a>　 ·　 <a href="docs/coverage.md">支持范围</a>　 ·　 <a href="docs/README.md">项目导航</a>　 ·　 <a href="SECURITY.md">隐私与安全</a>
+</p>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/media/qrow-dark.png">
   <img width="100%" src="./docs/media/qrow-light.png" alt="Qrow 在 Windows 11 天气旁显示 AI 额度。演示数据中，Codex 的 5 小时额度剩余 76%，每周剩余 38%。">
 </picture>
 
-<p align="center">
-  <a href="docs/build.md"><strong>构建与安装</strong></a>　 ·　 <a href="docs/providers.md">平台接入</a>　 ·　 <a href="SECURITY.md">隐私与安全</a>　 ·　 <a href="LICENSE">MIT</a>
-</p>
+<p align="center"><sub>Windows 11 x64　 ·　 简体中文 / 繁體中文 / English / 日本語 / 한국어　 ·　 <a href="LICENSE">MIT</a></sub></p>
 
-**Qrow** 把各家 AI 的剩余额度排在 Windows 11 任务栏的天气旁。点任意一格看重置时间，点 **+N** 看全部，点弹窗外收起。
+天气旁边，每个平台只占一格。点图标或数字查看各个周期的额度和重置时间，点 **+N** 打开总览，点窗外收起。
 
-拿图里的 Codex 举例，任务栏上的 **76%** 是这 5 小时还剩的量，**38%** 是这周还剩的量。如果平台只返回周额度，任务栏就显示周额度。DeepSeek 直接显示 API 余额。
+图中的数字是演示数据。Codex 还有 **76%** 的 5 小时额度和 **38%** 的周额度。任务栏优先显示 5 小时，缺少该窗口时依次显示每周或其他可用周期。DeepSeek 直接显示余额。
 
 ## 第一次用
 
-在 Windows 11 x64 上[构建安装包或便携版](docs/build.md)。打开 Qrow 后，从右下角托盘进入「我的 AI」，查看这台电脑上识别到了哪些平台。缺少客户端或授权时，这里也能看到原因。
+1. 按[构建与安装](docs/build.md)生成安装包或便携版。官网部署前可直接查看[网站源码和本地预览方式](website/)。
+2. 启动 Qrow，点击右下角托盘图标，进入 **我的 AI**。已登录的客户端会在本机重新检测。
+3. 在列表中查看连接状态，按需要登录或授权。打开平台开关即可在首页和任务栏显示。
+
+## 支持的平台
 
 | 平台 | 可以看到什么 |
 | --- | --- |
@@ -26,13 +34,19 @@
 
 Grok Build（原 Cursor）、Grok Bot 和 Grok CLI 统一显示为 Grok。Qrow 只查询当前 Grok CLI 账号，不相加不同产品、账号或旧套餐的额度。
 
-## 其他账号在哪看？
+## 多账号
 
 进入「我的 AI → 添加账号」。Codex 和 Claude 各支持最多 4 个额外账号，通过官方客户端登录。DeepSeek、Kimi Code、智谱和 MiniMax 可分别保存多份本机授权。多个账号都有读数时，在详情页点人形图标，选择「固定展示」。首页和任务栏随之切换，官方客户端保持原登录。见[账号说明](docs/accounts.md)和[各平台读取条件与备用入口](docs/coverage.md)。
 
-## 数字多久更新一次？
+## 刷新与读数
 
-默认每 **5 分钟** 查询一次。点开详情不会重复请求，想提前查询可以点刷新。等待期间保留上次的数值，各平台查到新结果后分别更新。
+默认每 **5 分钟** 查询一次，切换详情不会重复请求。各平台分别更新，查询期间保留上次的数值。遇到限流时暂停查询对应平台。
+
+| 标记 | 含义 |
+| --- | --- |
+| **≈** 或 **上次** | 最近一次成功读数。详情中每个账号单独标记时间。 |
+| **—** | 读数已过期或固定账号暂时不可用。 |
+| **&lt;1%** 或 **&gt;99%** | 接近耗尽或满额。确切的零值与满额才显示 0% 和 100%。 |
 
 ## 调整弹窗与检查更新
 
@@ -42,11 +56,13 @@ Grok Build（原 Cursor）、Grok Bot 和 Grok CLI 统一显示为 Grok。Qrow �
 
 安装版默认每小时检查一次 GitHub 稳定版。点更新标记查看改动，确认后下载安装。也可以在设置里手动检查或关闭自动检查。
 
-任务栏上的 **≈** 表示上次读数，**—** 表示额度已过期或固定账号暂时不可用。接近两端的数值显示为 **<1%** 或 **>99%**，只有确切的零和满额才显示 0% 和 100%。遇到限流，Qrow 会暂停查询对应平台。
-
 ## 数据留在哪里？
 
 设置和可选授权在当前 Windows 用户的电脑上加密保存。退出后，Qrow 不保留额度历史。查询会通过官方客户端或直接连接相应服务商，数据不经过 Qrow 服务器。详见[隐私与安全](SECURITY.md)。
+
+## 参与开发
+
+[项目目录](docs/README.md)　·　[平台读取方式](docs/providers.md)　·　[测试须知](docs/testing.md)　·　[发布检查](docs/release.md)　·　[贡献指南](CONTRIBUTING.md)
 
 ---
 

@@ -331,6 +331,9 @@ internal sealed class Strip:Form {
 }
 internal sealed partial class Popup:Form {
     readonly WebView2 web=new WebView2();
+    readonly Panel viewport=new Panel();
+    readonly WebView2 dock=new WebView2();
+    bool dockReady,docked;
     readonly Strip stripForm=new Strip();
     readonly Timer timer=new Timer{Interval=1500};
     TaskbarWatch watch;
@@ -380,14 +383,16 @@ internal sealed partial class Popup:Form {
         }
         // The native child repaints before Chromium resumes after Show(). Match
         // DWM's black glass surface (or the solid fallback) during that frame.
-        // Keep the compositor surface at a constant height. Moving its top
-        // relative to the HWND keeps its bottom fixed on screen even when
-        // WebView2 is still presenting the previous frame.
-        web.BackColor=BackColor;web.DefaultBackgroundColor=Color.Transparent;Controls.Add(web);
+        // Clip the document from below; Chromium can present a frame later
+        // than DWM. A separate, constant-size child owns the bottom controls.
+        viewport.BackColor=web.BackColor=dock.BackColor=BackColor;
+        web.DefaultBackgroundColor=dock.DefaultBackgroundColor=Color.Transparent;
+        viewport.Controls.Add(web);Controls.Add(viewport);
+        dock.Visible=false;Controls.Add(dock);
         ClientSizeChanged+=(s,e)=>AlignSurface();
         HandleCreated+=(s,e)=>AlignSurface();
         DpiChanged+=(s,e)=>BeginInvoke((Action)(()=>{if(!closing){AlignSurface();Sync();}}));
-        BackColorChanged+=(s,e)=>web.BackColor=BackColor;
+        BackColorChanged+=(s,e)=>viewport.BackColor=web.BackColor=dock.BackColor=BackColor;
         Shown+=Start;
         Deactivate+=(s,e)=>{if(!Host.Check&&ready&&Visible&&!closing&&!authorizing)Collapse();};
         stripForm.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Left&&stripForm.ClientRectangle.Contains(e.Location))OpenPanel(stripForm.Hit(e.Location));};
@@ -423,11 +428,31 @@ internal sealed partial class Popup:Form {
             var env=await CoreWebView2Environment.CreateAsync(null,folder,options);
             if(closing)return;
             if(!String.Equals(env.UserDataFolder.TrimEnd('\\'),folder,StringComparison.OrdinalIgnoreCase))throw new IOException();
-            var controller=env.CreateCoreWebView2ControllerOptions();
-            controller.IsInPrivateModeEnabled=true;
-            await web.EnsureCoreWebView2Async(env,controller);
+            string html;
+            using(var r=new StreamReader(Host.Resource("panel.html")))html=r.ReadToEnd();
+            await PrepareView(web,env,false);
             if(closing)return;
             var core=web.CoreWebView2;
+#if GLASS_PROBE
+            items=new[]{new Provider(0,"Codex","",true){plan="Pro 100",rows={new Bucket{group="Codex",period="每周",left=38,reset=Readers.Now+86400}}}};
+            at=Readers.Now;
+#else
+            if(!Host.Check)watch=new TaskbarWatch(this,SyncTaskbar);
+            timer.Start();
+#endif
+            core.NavigateToString(html);
+            try{
+                await PrepareView(dock,env,true);
+                if(!closing)dock.CoreWebView2.NavigateToString(html.Replace("<html lang=","<html data-dock lang="));
+            }catch{if(!closing)FallbackDock();}
+        }catch(Exception e){if(!closing)Fail("WebView "+e.GetType().Name);}
+    }
+    async Task PrepareView(WebView2 view,CoreWebView2Environment env,bool controls){
+            var controller=env.CreateCoreWebView2ControllerOptions();
+            controller.IsInPrivateModeEnabled=true;
+            await view.EnsureCoreWebView2Async(env,controller);
+            if(closing)return;
+            var core=view.CoreWebView2;
             if(!core.Profile.IsInPrivateModeEnabled)throw new InvalidOperationException();
             core.Settings.IsPasswordAutosaveEnabled=false;
             core.Settings.IsGeneralAutofillEnabled=false;
@@ -443,7 +468,12 @@ internal sealed partial class Popup:Form {
                 loading=false;
                 Host.Log("local navigation allowed="+!e.Cancel);
             };
-            core.NavigationCompleted+=(s,e)=>{Host.Log("navigation success="+e.IsSuccess);if(!ready&&!e.IsSuccess&&!closing)Fail("Local document failed");};
+            core.NavigationCompleted+=(s,e)=>{
+                Host.Log("navigation success="+e.IsSuccess);
+                if(e.IsSuccess||closing)return;
+                if(controls)FallbackDock();else if(!ready)Fail("Local document failed");
+            };
+            if(controls)core.ProcessFailed+=(s,e)=>{if(!closing)FallbackDock();};
             core.FrameNavigationStarting+=(s,e)=>e.Cancel=true;
             core.DownloadStarting+=(s,e)=>e.Cancel=true;
             core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
@@ -455,17 +485,23 @@ internal sealed partial class Popup:Form {
             core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
             core.WebMessageReceived+=(s,e)=>{
                 if(e.Source!="about:blank"){Host.Log("Unexpected message origin");return;}
-                try{MessageFromPage(e.TryGetWebMessageAsString());}catch(ArgumentException){}
+                try{
+                    var message=e.TryGetWebMessageAsString();
+                    if(controls)DockMessage(message);else MessageFromPage(message);
+                }catch(ArgumentException){}
             };
-#if GLASS_PROBE
-            items=new[]{new Provider(0,"Codex","",true){plan="Pro 100",rows={new Bucket{group="Codex",period="每周",left=38,reset=Readers.Now+86400}}}};
-            at=Readers.Now;
-#else
-            if(!Host.Check)watch=new TaskbarWatch(this,SyncTaskbar);
-            timer.Start();
-#endif
-            using(var r=new StreamReader(Host.Resource("panel.html")))core.NavigateToString(r.ReadToEnd());
-        }catch(Exception e){if(!closing)Fail("WebView "+e.GetType().Name);}
+    }
+    void FallbackDock(){
+        dockReady=docked=false;AlignSurface();Sync();
+    }
+    void DockMessage(string action){
+        if(closing)return;
+        if(action=="ready"){dockReady=true;AlignSurface();if(ready)Sync();return;}
+        if(!dockReady||!docked||!Visible||action==null||action.Length>20)return;
+        if(action=="home"||action=="more"||action=="escape"||action=="all"||action=="refresh"||
+            int.TryParse(action,out var id)&&items.Any(p=>p.id==id)){
+            web.Focus();Send(new{kind="dockAction",action});
+        }
     }
     void Option(string msg,bool save){
         var a=msg.Split(':');
@@ -568,6 +604,12 @@ internal sealed partial class Popup:Form {
         }catch{Send(new{kind="accountError",message="账号状态已变化，请重试"});}
     }
     void MessageFromPage(string msg){
+        if(!closing&&dockReady&&msg!=null&&msg.Length<4096&&msg.StartsWith("dock:",StringComparison.Ordinal)){
+            bool show=msg.Length>5;
+            if(show)dock.CoreWebView2.PostWebMessageAsString(msg.Substring(5));
+            if(docked!=show){docked=show;AlignSurface();}
+            return;
+        }
         if(closing||msg==null||msg.Length>160)return;
         switch(msg){
             case "ready":
@@ -635,13 +677,18 @@ internal sealed partial class Popup:Form {
     void AlignSurface(){
         if(!IsHandleCreated||closing)return;
         int surface=(int)Math.Ceiling(SurfaceLimit*ScaleFactor);
-        web.SetBounds(0,ClientSize.Height-surface,ClientSize.Width,surface);
+        int bar=(int)Math.Ceiling(82*ScaleFactor);
+        int offset=docked?bar:0;
+        viewport.SetBounds(0,0,ClientSize.Width,Math.Max(1,ClientSize.Height-offset));
+        web.SetBounds(0,dockReady?0:ClientSize.Height-surface,ClientSize.Width,surface);
+        dock.SetBounds(0,ClientSize.Height-bar,ClientSize.Width,bar);
+        dock.Visible=docked;
     }
     void Sync(){
         foreach(var root in items)choices.Apply(root);
         var failed=items.Any(p=>!hidden.Contains(p.id)&&(p.unavailable||p.Display().stale||
             (missing.Contains(p.id)&&!p.Display().HasValue())));
-        Send(new{items,busy=busy||accountReads.Count!=0,surfaceLimit=SurfaceLimit,language,systemLanguage=Locale.SystemCode,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed});
+        Send(new{items,dockReady,busy=busy||accountReads.Count!=0,surfaceLimit=SurfaceLimit,language,systemLanguage=Locale.SystemCode,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed});
     }
     void CheckRefresh(){
         if(busy||closing||authorizing||accountReads.Count!=0)return;

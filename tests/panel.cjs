@@ -473,6 +473,52 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  const trace=await page.evaluate(()=>{clearInterval(sampler);return {heights,bottoms}})
  assert.ok(new Set(trace.heights).size>=3,'Height jumped directly to target')
  assert.ok(Math.max(...trace.bottoms)-Math.min(...trace.bottoms)<1,'Bottom navigation moved')
+ const oldAccount={...items[0],account:'B',entry:'secondary',stale:true,updatedAt:payload.time-1800,note:'请求过于频繁，请稍后刷新'}
+ const multi=many.map(q=>q.id===1?{...q,stale:true,updatedAt:payload.time-7200,rows:Array.from({length:10},(_,i)=>sample('slot'+i,'Model '+i,'每周',i+20))}:q.id===7?{...q,stale:true}:q)
+ const popup=page.locator('.platformPopup')
+ async function menuBounds(){
+   await page.waitForTimeout(620)
+   const bounds=await page.evaluate(()=>{
+    const r=s=>document.querySelector(s).getBoundingClientRect()
+    return [r('.quota-shell').top,r('.platformPopup').top,r('.platformPopup').bottom,r('nav').top]
+   })
+   assert.ok(bounds[0]<=bounds[1]+1&&bounds[2]<=bounds[3]+1,JSON.stringify(bounds))
+   await check()
+ }
+ for(const width of [260,336,410]){
+   await inject({kind:'hide'})
+   await page.setViewportSize({width,height:540})
+   const state={...payload,items:multi,surfaceLimit:540,dockReady:true}
+   await inject(state);await inject({kind:'open'})
+   await page.locator('.content').evaluate(e=>e.scrollTop=e.scrollHeight)
+   await click('settings');await page.waitForTimeout(400)
+   assert.equal(await page.locator('.content').evaluate(e=>e.scrollTop),0)
+   await inject({...state,items:[{...multi[0],extraAccounts:[oldAccount,{...oldAccount,entry:'other',updatedAt:null}]},...multi.slice(1)]})
+   await inject({kind:'open',id:0})
+   const previous=await page.locator('.alternate .readingState').allTextContents()
+   assert.match(previous[0],/上次 \d\d:\d\d/);assert.equal(previous[1],'上次')
+   await inject(state)
+   for(const delay of [80,180]){
+     await inject({kind:'open',id:1});await page.waitForTimeout(500)
+     await turn(0);await page.waitForTimeout(delay)
+     await inject({kind:'dockAction',action:'more'});await menuBounds()
+     const rows=popup.locator('.pop button')
+     assert.match(await rows.nth(1).innerText(),/≈/)
+     assert.match(await rows.nth(multi.findIndex(q=>q.id===7)).innerText(),/≈/)
+     assert.equal(await page.locator('.platformTabs canvas').count(),0)
+     if(delay===80)await rows.last().click()
+     else await rows.first().click()
+     await popup.waitFor({state:'hidden'})
+     assert.equal(await page.locator('.intro h2').innerText(),delay===80?multi.at(-1).name:multi[0].name)
+   }
+   await inject({kind:'open',id:1});await page.waitForTimeout(500)
+   await inject({kind:'dockAction',action:'more'});await popup.waitFor()
+   await inject({...state,items:multi.map(q=>q.id===1?{...q,rows:q.rows.slice(0,1)}:q)})
+   await menuBounds();await page.keyboard.press('Escape');await popup.waitFor({state:'hidden'})
+ }
+ console.log('Dock clipping, rapid menu, stale balances, independent timestamps and scroll reset PASS')
+ await inject({kind:'hide'});await page.setViewportSize({width:336,height:670})
+ await inject({...payload,surfaceLimit:670});await inject({kind:'open',id:0})
  await turn(1);await inject({kind:'hide'});await inject({kind:'open',id:0})
  await page.waitForTimeout(440);assert.equal(await shell.evaluate(e=>e.offsetHeight),short)
  await inject({...payload,surfaceLimit:670,motion:false})

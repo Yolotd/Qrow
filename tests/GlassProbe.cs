@@ -22,6 +22,40 @@ internal sealed partial class Popup {
         Collapse();TwoPlatforms();
     }
     internal bool Loaded=>ready;
+    internal async Task CheckMotion(){
+        anchor=new Point(Left,Top+620);
+        TwoPlatforms();
+        Navigate(0);
+        for(int i=0;i<60&&(!dockReady||!docked);i++)await Task.Delay(100);
+        if(!dockReady||!docked)throw new Exception("Bottom view ready="+dockReady+" active="+docked);
+        await Task.Delay(600);
+        foreach(bool night in new[]{false,true}){
+            Theme(night);
+            await Task.Delay(250);
+            var sizes=new System.Collections.Generic.HashSet<int>();
+            int bottom=Bottom;
+            int round=0;
+            foreach(int target in new[]{1,0,1,0}){
+                var clicked=await dock.CoreWebView2.ExecuteScriptAsync("(()=>{const b=document.querySelectorAll('.platformTabs button')["+target+"];if(!b)return false;b.click();return true})()");
+                if(clicked!="true")throw new Exception("No platform button");
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                int wait=round++==0?130:600;
+                while(clock.ElapsedMilliseconds<wait){
+                    if(Bottom!=bottom||web.Top!=0||viewport.Top!=0||viewport.Bottom!=dock.Top||
+                        !dock.Visible||dock.Bottom!=ClientSize.Height)
+                        throw new Exception("Unstable document or bottom controls");
+                    sizes.Add(Height);
+                    await Task.Delay(12);
+                }
+            }
+            var state=await dock.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('.platformTabs [data-glass-highlight]').length===1&&!document.querySelector('.platformTabs canvas')&&document.querySelector('.platformTabs button').getAttribute('aria-checked')==='true'");
+            if(state!="true"||await JsTitle()!="\"Codex\"")throw new Exception("Tab selection or progress layer out of sync");
+            if(sizes.Count<4&&await web.CoreWebView2.ExecuteScriptAsync("matchMedia('(prefers-reduced-motion: reduce)').matches")!="true")
+                throw new Exception("Missing intermediate heights");
+            Console.WriteLine("Top and bottom anchors PASS, dark="+night+", distinct heights="+sizes.Count);
+        }
+    }
+    Task<string> JsTitle()=>web.CoreWebView2.ExecuteScriptAsync("document.querySelector('.intro h2')?.innerText");
     internal async Task Preview(int level){
         if(!glassEnabled)throw new Exception("Desktop transparency is disabled");
         var core=web.CoreWebView2;
@@ -87,7 +121,7 @@ internal static class GlassProbe {
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         using(var backing=new Form{FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.CenterScreen,Size=new Size(560,490),BackColor=Color.SteelBlue,ShowInTaskbar=false,TopMost=true})
         using(var panel=new Popup()){
-            if(Array.IndexOf(args,"--resize")>=0||Array.IndexOf(args,"--slider")>=0)backing.Size=new Size(520,744);
+            if(Array.IndexOf(args,"--resize")>=0||Array.IndexOf(args,"--slider")>=0||Array.IndexOf(args,"--motion")>=0)backing.Size=new Size(520,744);
             backing.Shown+=async(s,e)=>{
                 try{
                     panel.Show(backing);
@@ -96,6 +130,7 @@ internal static class GlassProbe {
                     panel.Location=new Point(backing.Left+40,backing.Top+40);
                     panel.Theme(false);
                     await Task.Delay(1700);
+                    if(Array.IndexOf(args,"--motion")>=0){await panel.CheckMotion();return;}
                     if(Array.IndexOf(args,"--slider")>=0){
                         backing.BackColor=Color.FromArgb(30,123,248);backing.Refresh();
                         foreach(bool night in new[]{false,true}){

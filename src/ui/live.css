@@ -2,6 +2,10 @@
 html,body,#panel{margin:0;width:100%;height:100%;overflow:hidden}
 html,body,#panel,#panel .native{background:transparent}
 #panel .native{height:100%;width:100%;overflow:clip;justify-content:flex-end}
+#panel .topSurface{justify-content:flex-start}
+#panel .topSurface .quota-shell>:is(footer,nav){opacity:0}
+#panel .dockSurface .shell{border-top:0;justify-content:flex-end}
+#panel .dockSurface .shell:after{display:none}
 /* The shell uses Windows desktop acrylic. The interactive controls keep their glass lenses. */
 /* The native compositor clips the acrylic and the content together. */
 #panel .native .quota-shell{--veil:calc(1 - var(--preview,var(--transparency)));--tint:rgba(245,249,255,var(--veil));background:var(--tint)!important;border-radius:0!important;border-color:transparent;animation:none;box-shadow:0 -64px 0 var(--tint)}
@@ -21,7 +25,7 @@ html,body,#panel,#panel .native{background:transparent}
    button so the glass always shares the selected label's center. */
 @keyframes glassSettle{from{transform:scale(.91);opacity:.62}to{transform:scale(1);opacity:1}}
 @media(prefers-reduced-motion:no-preference){
- .native:not(.still) .controls [data-glass-highlight]{animation:glassSettle .2s ease-out}
+ .native:not(.still) :is(.controls,.platformTabs) [data-glass-highlight]{animation:glassSettle .2s ease-out}
 }
 .native .shell{height:100dvh;max-height:100dvh}
 .native .content{flex:1 1 auto}
@@ -110,6 +114,7 @@ html,body,#panel,#panel .native{background:transparent}
 .funds{padding:12px 3px;border-top:1px solid var(--line)}
 .funds span{white-space:nowrap}
 .platformPopup .pop button:has(.balances){height:auto;min-height:37px}
+.platformPopup .oldReading{color:var(--low);font-style:normal;font-size:15px;font-weight:650;flex:none}
 .platformPopup .balance{font-size:12px;font-weight:600;max-width:95px;letter-spacing:0}
 @container(max-width:379px){
  .native .compactPlan{display:inline;flex:none;font-weight:600;margin-right:4px}
