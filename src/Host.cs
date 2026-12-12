@@ -474,6 +474,7 @@ internal sealed partial class Popup:Form {
         RefreshData();
     }
     int generation;
+    readonly GoogleFlight googleFlight=new GoogleFlight();
     void ResizeCheck(){
 #if GLASS_PROBE
         if(anchor!=Point.Empty){SetPanelBounds(new Rectangle(anchor.X,anchor.Y-desired,410,desired));return;}
@@ -487,11 +488,13 @@ internal sealed partial class Popup:Form {
         var now=Readers.Now;
         if(now<started)refreshAfter=0;
         if(now>=refreshAfter&&RefreshPolicy.Due(now,started,next,opening))RefreshData();
+        else if(items.Length>1&&GoogleFlight.CanPrepare(now,started,next,interval,items[1]))
+            googleFlight.Prepare(now,()=>Readers.GoogleQuota(new Detection()));
     }
     async void RefreshData(){
         if(busy||closing||authorizing)return;
-        var round=generation;
         if(Readers.Now<refreshAfter){Send(new{kind="cooldown",seconds=refreshAfter-Readers.Now});return;}
+        var round=++generation;
         busy=true;started=Readers.Now;refreshAfter=started+12;
         var previous=items;
         foreach(var p in previous)p.pending=true;
@@ -500,10 +503,19 @@ internal sealed partial class Popup:Form {
             var progress=new Progress<Provider[]>(partial=>{
                 if(closing||round!=generation||!busy)return;
                 if(items.Length==0)Host.Log("firstProviderMs="+uptime.ElapsedMilliseconds);
+                bool googleOnly=partial[1].pending&&partial.All(p=>p.id==1||!p.pending);
                 foreach(var p in previous)if(partial[p.id].pending)partial[p.id]=p;
-                items=partial;Sync();LayoutStrip();
+                items=partial;
+                if(googleOnly){
+                    // Release refresh for all other services. A later round joins
+                    // the same CLI request and supersedes this round's callback.
+                    busy=false;
+                    next=RefreshPolicy.Next(started,interval,items);
+                    Host.Log("otherProvidersMs="+uptime.ElapsedMilliseconds);
+                }
+                Sync();LayoutStrip();
             });
-            var result=await Task.Run(()=>Readers.Collect(progress));
+            var result=await Task.Run(()=>Readers.Collect(progress,googleFlight));
             if(closing||round!=generation)return;
             foreach(var p in previous)if(p.HasValue())missing.Add(p.id);
             foreach(var p in result)if(p.HasValue())missing.Remove(p.id);
@@ -601,7 +613,7 @@ internal sealed partial class Popup:Form {
 #if QUOTA_DIAGNOSTICS
     bool testing;
     async void TryTest(){
-        if(!Host.Check||testing||!ready||busy||at==0)return;testing=true;
+        if(!Host.Check||testing||!ready||busy||at==0||items.Any(p=>p.pending))return;testing=true;
         try{
             Host.Log("dataMs="+uptime.ElapsedMilliseconds);
             Host.Log("connected ids="+String.Join(",",items.Where(p=>p.rows.Count>0).Select(p=>p.id)));

@@ -23,6 +23,11 @@ internal sealed class RegionStatus {
 internal sealed class Balance { public string currency,amount; }
 internal sealed class Provider {
     public bool pending;
+    public long updatedAt;
+    public string account="";
+    internal int sessionCount=-1;
+    public List<string> otherAccounts=new List<string>();
+    public Provider alternate;
     public bool HasValue()=>rows.Count>0||balances.Count>0;
     public List<Balance> balances=new List<Balance>();
     public int id;
@@ -34,13 +39,46 @@ internal sealed class Provider {
         id=i;name=n;via=method;detected=present;note=msg;action=link;
     }
     public Bucket Primary() {
-        return rows.FirstOrDefault(r=>r.key=="gemini-5h"&&r.period=="5 小时")
-            ??rows.FirstOrDefault(r=>r.period=="5 小时")
-            ??rows.FirstOrDefault(r=>r.period=="每周")
-            ??rows.FirstOrDefault();
+        var scope=id==0&&rows.Any(r=>r.group=="Codex")?rows.Where(r=>r.group=="Codex"):rows;
+        return scope.FirstOrDefault(r=>r.key=="gemini-5h"&&r.period=="5 小时")
+            ??scope.FirstOrDefault(r=>r.period=="5 小时")
+            ??scope.FirstOrDefault(r=>r.period=="每周")
+            ??scope.FirstOrDefault();
     }
     public void OrderWindows(){
         rows=rows.GroupBy(r=>r.group).SelectMany(g=>g.OrderBy(r=>r.period=="5 小时"?0:r.period=="每周"?1:2)).ToList();
+    }
+}
+// Each popup owns one in-flight usage request. A new refresh can read the
+// other platforms immediately without starting another Google CLI process.
+internal sealed class GoogleFlight {
+    readonly object gate=new object();
+    Task<Provider> running;
+    const int lead=12;
+    long preparedAt;
+    internal static bool CanPrepare(long now,long started,long next,int minutes,Provider ag){
+        return ag!=null&&ag.HasValue()&&!ag.pending&&next==started+minutes*60&&
+            now>=next-lead&&now<next&&!ag.rows.Any(r=>r.reset!=null&&r.reset<=next);
+    }
+    internal void Prepare(long now,Func<Task<Provider>> read){
+        lock(gate){
+            if(preparedAt!=0||running!=null&&!running.IsCompleted)return;
+            preparedAt=now;
+            running=Task.Run(read);
+        }
+    }
+    internal Task<Provider> Start(Func<Task<Provider>> read,long now){
+        lock(gate){
+            bool prepared=preparedAt!=0&&now>=preparedAt&&now-preparedAt<=lead+3;
+            preparedAt=0;
+            if(running!=null&&!running.IsCompleted)return running;
+            if(prepared&&running?.Status==TaskStatus.RanToCompletion){
+                var p=running.Result;
+                if(!p.rows.Any(r=>r.reset<=now))return running;
+            }
+            running=Task.Run(read);
+            return running;
+        }
     }
 }
 internal static class RefreshPolicy {
@@ -78,6 +116,7 @@ internal static partial class Readers {
         if(value==null||value<0||value>100||p.rows.Any(r=>r.key==key)||p.rows.Count>=20)return;
         p.rows.Add(new Bucket{key=key,group=group,period=period,left=Math.Round(value.Value,2),reset=reset});
     }
+    internal const string QueryFailure="查询失败，请检查网络和客户端登录状态";
     static string Error(string s){
         s=s.ToLowerInvariant();
         if(s.Contains("429")||s.Contains("too many"))return "请求过于频繁，请稍后刷新";
@@ -86,7 +125,7 @@ internal static partial class Readers {
         if(s.Contains("404")||s.Contains("not found"))return "未找到可用的订阅额度";
         if(s.Contains("api key"))return "此登录方式未提供订阅额度";
         if(s.Contains("unknown command")||s.Contains("unrecognized subcommand")||s.Contains("unexpected argument")||s.Contains("unknown option"))return "当前客户端未提供此查询方式";
-        return "查询失败，请检查网络和客户端登录状态";
+        return QueryFailure;
     }
     public static void Google(Provider p,string json){
         var reply=Parse(json);var command=Get(reply,"command");
@@ -122,19 +161,80 @@ internal static partial class Readers {
     }
     static readonly Dictionary<string,string> Plans=new Dictionary<string,string>{
         {"free","Free"},{"go","Go"},{"plus","Plus"},{"pro","Pro 200"},{"prolite","Pro 100"},{"promax","Pro 500"},{"business","Business"},{"team","Business"},{"edu","Edu"},{"enterprise","Enterprise"}};
+    internal static string MaskAccount(string email){
+        int split=email.LastIndexOf('@');
+        if(split<1||split>=email.Length-1||email.Length>254||email.Any(char.IsControl)||email.IndexOf('@')!=split)return "";
+#if QUOTA_DIAGNOSTICS
+        return "•••@example.invalid";
+#else
+        int prefix=split>4?2:1;
+        return (split==1?"":email.Substring(0,prefix))+"•••"+(split>3?email.Substring(split-1,1):"")+email.Substring(split);
+#endif
+    }
+    static string PlanLabel(object group){
+        string key=Str(group,"planType");if(key=="")key=Str(group,"plan_type");
+        return Plans.TryGetValue(key,out var label)?label:"";
+    }
+    static string LimitId(object group){
+        var id=Str(group,"limitId");
+        return id==""?Str(group,"limit_id"):id;
+    }
+    internal static void CodexAccount(Provider p,object accountResult,object sessionResult){
+        var account=Get(accountResult,"account");
+        var email=Str(account,"email");
+        if(accountResult!=null){
+            if(account==null)p.note="请先在 Codex 登录";
+            else if(Str(account,"type")!="chatgpt")p.note="当前登录方式不提供 ChatGPT 额度";
+            else{
+                p.account=MaskAccount(email);
+                p.plan=PlanLabel(account);
+            }
+        }
+        string activeId=Str(sessionResult,"activeSessionId");
+        if(Get(sessionResult,"sessions") is object[] listed)p.sessionCount=listed.Length;
+        foreach(var session in Items(sessionResult,"sessions")){
+            var address=Str(session,"email");
+            bool active=Get(session,"isActive") as bool?==true||activeId!=""&&Str(session,"sessionId")==activeId;
+            if(active){
+                if(email!=""&&address!=""&&!String.Equals(email,address,StringComparison.OrdinalIgnoreCase)){
+                    p.note="登录账号已变化，请刷新";p.plan="";p.account="";
+                }else if(p.account==""&&p.note=="")p.account=MaskAccount(address);
+            }else{
+                var label=MaskAccount(address);
+                p.otherAccounts.Add(label==""?"账号 "+(p.otherAccounts.Count+2):label);
+            }
+        }
+    }
     public static void OpenAI(Provider p,string json){
         object msg=Parse(json);
+        if(Get(msg,"limits")!=null){
+            CodexAccount(p,Get(msg,"identity"),Get(msg,"sessions"));
+            if(p.note!="")return;
+            msg=Get(msg,"limits");
+        }
         var result=Get(msg,"result");if(result==null){p.note=Error(Str(Get(msg,"error"),"message"));return;}
         object main=Get(result,"rateLimits")??Get(result,"rate_limits");
         var map=(Get(result,"rateLimitsByLimitId")??Get(result,"rate_limits_by_limit_id")) as IDictionary<string,object>;
-        var groups=new List<object>();
-        if(main!=null)groups.Add(main);
-        if(map!=null)groups.AddRange(map.OrderBy(pair=>pair.Key=="codex"?0:1).Select(pair=>pair.Value));
-        foreach(var g in groups){
-            string plan=Str(g,"planType");if(plan=="")plan=Str(g,"plan_type");
-            if(p.plan==""&&Plans.TryGetValue(plan,out var label))p.plan=label;
-            string id=Str(g,"limitId");if(id=="")id=Str(g,"limit_id");if(id=="")id="codex";
+        var groups=new List<KeyValuePair<string,object>>();
+        if(map!=null&&map.TryGetValue("codex",out var codex)&&codex!=null)
+            groups.Add(new KeyValuePair<string,object>("codex",codex));
+        if(main!=null)groups.Add(new KeyValuePair<string,object>("codex",main));
+        if(map!=null)groups.AddRange(map.Where(pair=>pair.Key!="codex"));
+        var seen=new HashSet<string>();
+        foreach(var pair in groups){
+            var g=pair.Value;if(g==null)continue;
+            string id=LimitId(g);if(id=="")id=pair.Key;
+            if(id=="")continue;
+            if(id.Equals("codex",StringComparison.OrdinalIgnoreCase))id="codex";
             if(id.Length>48||!id.All(c=>char.IsLetterOrDigit(c)||"-_ .".Contains(c)))continue;
+            if(!seen.Add(id))continue;
+            if(id=="codex"){
+                string plan=PlanLabel(g);
+                if(p.plan!=""&&plan!=""&&p.plan!=plan){
+                    p.rows.Clear();p.note="账号与额度套餐不一致，请刷新";return;
+                }
+                if(p.plan=="")p.plan=plan;
+            }
             foreach(var field in new[]{"primary","secondary"}){
                 var w=Get(g,field); double? minutes=Num(w,"windowDurationMins")??Num(w,"window_duration_mins");
 #if QUOTA_DIAGNOSTICS
@@ -143,6 +243,9 @@ internal static partial class Readers {
                 string period=minutes==10080?"每周":minutes==null||minutes<=0?"当前周期":minutes%1440==0?minutes/1440+" 天":minutes%60==0?minutes/60+" 小时":minutes+" 分钟";
                 Add(p,id+"-"+field,id=="codex"?"Codex":id,period,100-(Num(w,"usedPercent")??Num(w,"used_percent")),Epoch(w,"resetsAt")??Epoch(w,"resets_at"));
             }
+        }
+        if(p.rows.Count>0&&!p.rows.Any(r=>r.group=="Codex")){
+            p.rows.Clear();p.note="未返回 Codex 主额度";
         }
     }
     public static void Github(Provider p,string json){
@@ -185,28 +288,74 @@ internal static partial class Readers {
     }
     static async Task<string> Rpc(Process child){
         var w=child.StandardInput;
+        object identity=null,sessions=null,limits=null;
+        bool accountDone=false,listDone=false;
+        var grace=new Stopwatch();
         await w.WriteLineAsync("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"quota_win\",\"title\":\"AI Quota\",\"version\":\"0.1.0\"},\"capabilities\":{\"experimentalApi\":true}}}");
         await w.FlushAsync();
         for(int i=0;i<64;i++){
-            string line=await child.StandardOutput.ReadLineAsync();
+            var next=child.StandardOutput.ReadLineAsync();
+            if(limits!=null&&accountDone){
+                int wait=Math.Max(0,600-(int)grace.ElapsedMilliseconds);
+                if(await Task.WhenAny(next,Task.Delay(wait))!=next)break;
+            }
+            string line=await next;
             if(line==null||line.Length>1048576)break;
             var msg=Parse(line);if(Get(msg,"method")!=null)continue;
             var id=Num(msg,"id");
-            if(id==2||Get(msg,"error")!=null)return line;
+            if(id==2){limits=msg;grace.Start();}
+            if(id==3){
+                accountDone=true;identity=Get(msg,"result");
+                if(identity==null&&Num(Get(msg,"error"),"code")!=-32601)throw new IOException("Account unavailable");
+            }
+            if(id==4){listDone=true;sessions=Get(msg,"result");}
+            if(limits!=null&&accountDone&&listDone)break;
             if(id==1){
+                if(Get(msg,"error")!=null)return line;
                 await w.WriteLineAsync("{\"method\":\"initialized\",\"params\":{}}");
+                await w.WriteLineAsync("{\"id\":3,\"method\":\"account/read\",\"params\":{\"refreshToken\":false}}");
+                await w.WriteLineAsync("{\"id\":4,\"method\":\"accountSession/list\",\"params\":{\"refreshWorkspaceMetadata\":false}}");
                 await w.WriteLineAsync("{\"id\":2,\"method\":\"account/rateLimits/read\"}");
                 await w.FlushAsync();
             }
         }
-        throw new EndOfStreamException();
+        if(limits==null||!accountDone)throw new EndOfStreamException();
+        return Json(new{identity,sessions,limits});
+    }
+    // Agy flushes a complete usage object before its shutdown work. A pipe
+    // read can split anywhere, including at an inner object's closing brace.
+    internal static async Task<Tuple<string,bool>> GoogleOutput(TextReader reader){
+        var data=new StringBuilder();
+        var buffer=new char[4096];
+        int probes=0;
+        for(;;){
+            int count=await reader.ReadAsync(buffer,0,buffer.Length);
+            if(count==0)return Tuple.Create(data.ToString(),false);
+            if(data.Length+count>=1048576)throw new FormatException();
+            data.Append(buffer,0,count);
+            int end=count-1;
+            while(end>=0&&char.IsWhiteSpace(buffer[end]))end--;
+            if(end<0||buffer[end]!='}'||probes>=16)continue;
+            probes++;
+            var candidate=data.ToString();
+            var check=new Provider(1,"","",true);
+            try{Google(check,candidate);}
+            catch(ArgumentException){continue;}
+            catch(InvalidOperationException){continue;}
+            if(check.HasValue())return Tuple.Create(candidate,true);
+        }
     }
     static async Task<string> Run(Process child,bool codex,Provider p){
         var errors=child.StandardError.ReadToEndAsync();
         if(codex)return await Rpc(child);
         if(p.id==2)return await ClaudeControl(child,p);
         child.StandardInput.Close();
-        string output=await child.StandardOutput.ReadToEndAsync();
+        string output;
+        if(p.id==1){
+            var result=await GoogleOutput(child.StandardOutput);
+            output=result.Item1;
+            if(result.Item2&&(!child.HasExited||child.ExitCode==0))return output;
+        }else output=await child.StandardOutput.ReadToEndAsync();
         string err=await errors;
         child.WaitForExit();
         if(child.ExitCode!=0||String.IsNullOrWhiteSpace(output)){
@@ -252,7 +401,13 @@ internal static partial class Readers {
                 psi.EnvironmentVariables.Remove(key);
         }
     }
-    static async Task Read(Provider p,string path,string args,Action<Provider,string> parse){
+    static void Finish(Process child,int graceMs){
+        using(child){
+            try{child.StandardInput.Close();}catch{}
+            try{if(!child.WaitForExit(graceMs)){child.Kill();child.WaitForExit(500);}}catch{}
+        }
+    }
+    static async Task Read(Provider p,string path,string args,Action<Provider,string> parse,string codexHome=null,int timeoutMs=25000){
         if(path==null)return;
         try{
             if(!LocalData.LocalPath(path))throw new InvalidDataException();
@@ -272,35 +427,94 @@ internal static partial class Readers {
                 psi.EnvironmentVariables["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]="1";
             }
             FilterEnvironment(psi);
+            if(p.id==0&&codexHome!=null)psi.EnvironmentVariables["CODEX_HOME"]=codexHome;
             if(!await Supports(psi,p.id)){p.note="当前客户端未提供此查询方式";return;}
-            using(var child=Process.Start(psi)){
+            var child=Process.Start(psi);
+            bool drain=false;
+            // Keep any late error response from changing an already timed-out result.
+            var status=new Provider(p.id,p.name,p.via,p.detected);
                 try{
-                    var pending=Run(child,p.id==0,p);
+                    var pending=Run(child,p.id==0,status);
                     // Google usage can take over 25 seconds even on a successful direct CLI call.
-                    if(await Task.WhenAny(pending,Task.Delay(p.id==1?45000:25000))!=pending){p.note="查询超时，请稍后重试";return;}
+                    if(await Task.WhenAny(pending,Task.Delay(timeoutMs))!=pending){
+                        p.note="查询超时，请稍后重试";
+                        _=pending.ContinueWith(t=>{var ignored=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+                        return;
+                    }
                     string output=await pending;
+                    if(status.note!="")p.note=status.note;
                     if(output!=null&&output.Length<1048576)parse(p,output);
+                    drain=p.id==1&&p.HasValue();
                 }finally{
-                    try{child.StandardInput.Close();}catch{}
-                    try{if(!child.WaitForExit(350))child.Kill();}catch{}
+                    if(drain)_=Task.Run(()=>Finish(child,4000));
+                    else Finish(child,350);
                 }
-            }
             if(p.rows.Count==0&&p.note=="")p.note="未返回可显示的额度窗口";
             }
         }catch(InvalidDataException){p.note="组件校验失败，请重新获取官方组件";}
         catch(Exception){p.note="读取失败，请检查客户端版本及登录状态";}
     }
+    internal static async Task ReadCodex(Provider p,Detection d){
+        if(d.Codex==null)return;
+        const string args="app-server --listen stdio://";
+        var home=Environment.GetEnvironmentVariable("CODEX_HOME");
+        if(String.IsNullOrWhiteSpace(home))home=Environment.GetEnvironmentVariable("CODEX_HOME",EnvironmentVariableTarget.User);
+        var standard=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex");
+        if(String.IsNullOrWhiteSpace(home)){
+            await Read(p,d.Codex,args,OpenAI);return;
+        }
+        try{
+            home=Environment.ExpandEnvironmentVariables(home.Trim()).Replace('/','\\');
+            if(!LocalData.LocalPath(home))throw new IOException();
+            home=Path.GetFullPath(home).TrimEnd(Path.DirectorySeparatorChar);
+            LocalData.Validate(home);
+            if(!Directory.Exists(home))throw new IOException();
+            using(var me=System.Security.Principal.WindowsIdentity.GetCurrent())
+                if(!me.User.Equals(Directory.GetAccessControl(home).GetOwner(typeof(System.Security.Principal.SecurityIdentifier))))throw new IOException();
+        }catch{p.note="无法确认 CODEX_HOME 目录";return;}
+        var current=Read(p,d.Codex,args,OpenAI,home);
+        if(!String.Equals(home,standard,StringComparison.OrdinalIgnoreCase)&&Directory.Exists(standard)){
+            var other=new Provider(0,"Codex","默认目录",true);
+            await Task.WhenAll(current,Read(other,d.Codex,args,OpenAI));
+            other.OrderWindows();
+            if(other.account!=""||other.HasValue()||other.otherAccounts.Count>0)p.alternate=other;
+        }else await current;
+    }
+    internal static int GoogleRetryDelay(string reason,long elapsed){
+        if(reason!=QueryFailure||elapsed>=37000)return -1;
+        return (int)Math.Max(1200,12000-elapsed);
+    }
     static async Task ReadGoogle(Provider p,Detection d){
-        await Read(p,d.Agy,"usage --json",Google);
+        var clock=Stopwatch.StartNew();
+        await Read(p,d.Agy,"usage --json",Google,timeoutMs:45000);
+        int retry=GoogleRetryDelay(p.note,clock.ElapsedMilliseconds);
+        if(retry>=0&&!p.HasValue()){
+            await Task.Delay(retry);
+            long remaining=45000-clock.ElapsedMilliseconds;
+            if(remaining>=6000){
+                p.note="";
+                await Read(p,d.Agy,"usage --json",Google,timeoutMs:(int)remaining);
+            }
+            return;
+        }
         if(p.rows.Count!=0||d.FallbackAgy==null||!(p.note.StartsWith("未能确认官方签名")||p.note=="当前客户端未提供此查询方式"||p.note.StartsWith("读取失败")||p.note=="未返回可显示的额度窗口"))return;
         p.note="";p.via="官方 CLI · 备用组件";
-        await Read(p,d.FallbackAgy,"usage --json",Google);
+        await Read(p,d.FallbackAgy,"usage --json",Google,timeoutMs:45000);
     }
-    public static async Task<Provider[]> Collect(IProgress<Provider[]> progress=null) {
+    static Provider GoogleProvider(Detection d)=>new Provider(1,"Antigravity",(d.Desktop?"桌面版 · ":"")+(d.Ide?"IDE · ":"")+(d.Bundled?"随附 CLI":d.Agy!=null?"官方 CLI":"缺少 CLI"),d.Desktop||d.Ide||d.Agy!=null,d.Agy==null?"安装提供 usage 查询的官方 CLI 后刷新":"","https://antigravity.google/docs/getting-started/?tab=cli");
+    internal static async Task<Provider> GoogleQuota(Detection d){
+        var p=GoogleProvider(d);
+        await ReadGoogle(p,d);
+        p.OrderWindows();
+        p.updatedAt=Now;
+        return p;
+    }
+    public static async Task<Provider[]> Collect(IProgress<Provider[]> progress=null,GoogleFlight flight=null) {
         var d=new Detection();
+        var google=(flight??new GoogleFlight()).Start(()=>GoogleQuota(d),Now);
         var all=new[]{
             new Provider(0,"Codex","Codex App Server",d.Codex!=null,d.Codex==null?"未找到可用的 Codex 命令行程序":"","https://openai.com/codex/"),
-            new Provider(1,"Antigravity",(d.Desktop?"桌面版 · ":"")+(d.Ide?"IDE · ":"")+(d.Bundled?"随附 CLI":d.Agy!=null?"官方 CLI":"缺少 CLI"),d.Desktop||d.Ide||d.Agy!=null,d.Agy==null?"安装提供 usage 查询的官方 CLI 后刷新":"","https://antigravity.google/docs/getting-started/?tab=cli"),
+            GoogleProvider(d),
             new Provider(2,"Claude",d.ClaudeCli!=null?"Claude Code":"Claude 桌面版",d.Claude||d.ClaudeCli!=null,d.ClaudeCli==null?"需要 Claude Code 的只读查询接口，桌面登录不等于 CLI 已授权":"","https://code.claude.com/docs/en/setup"),
             new Provider(3,"Copilot","GitHub CLI",d.Gh!=null||d.Copilot,d.Gh==null?"需要 GitHub CLI 并登录 GitHub":"","https://cli.github.com/"),
             new Provider(4,"Cursor","Cursor 编辑器",d.Cursor,"尚未接入订阅授权","https://cursor.com/download"),
@@ -316,21 +530,25 @@ internal static partial class Readers {
             [7]=Task.Run(()=>QueryDeepSeek(all[7])),
             [8]=Task.Run(()=>QueryPlan(all[8],d)),[9]=Task.Run(()=>QueryPlan(all[9],d)),[10]=Task.Run(()=>QueryPlan(all[10],d)),
             [2]=Task.Run(()=>Read(all[2],d.ClaudeCli,"-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --tools \"\" --disable-slash-commands --setting-sources \"\"",ClaudeUsage)),
-            [0]=Task.Run(()=>Read(all[0],d.Codex,"app-server --listen stdio://",OpenAI)),
-            [1]=Task.Run(()=>ReadGoogle(all[1],d)),
+            [0]=Task.Run(()=>ReadCodex(all[0],d)),
+            [1]=google,
             [3]=Task.Run(()=>Read(all[3],d.Gh,"api --hostname github.com /copilot_internal/user",Github)),
             [6]=Task.Run(()=>Read(all[6],d.Grok,"usage --json",GrokUsage))
         };
+        foreach(var p in all)if(!tasks.ContainsKey(p.id))preview[p.id]=p;
         while(tasks.Count>0){
             await Task.WhenAny(tasks.Values);
             bool changed=false;
             foreach(var id in tasks.Where(t=>t.Value.IsCompleted).Select(t=>t.Key).ToArray()){
                 var p=all[id];
-                try{await tasks[id];}catch{p.rows.Clear();p.balances.Clear();p.note="查询失败，请检查授权";}
-                p.OrderWindows();preview[id]=p;tasks.Remove(id);
+                try{
+                    if(id==1)all[id]=p=await google;
+                    else {await tasks[id];p.OrderWindows();p.updatedAt=Now;}
+                }catch{p.rows.Clear();p.balances.Clear();p.note="查询失败，请检查授权";}
+                preview[id]=p;tasks.Remove(id);
                 changed|=p.HasValue();
             }
-            if(changed&&tasks.Count>0)progress?.Report(preview.ToArray());
+            if(tasks.Count>0&&(changed||(tasks.Count==1&&tasks.ContainsKey(1))))progress?.Report(preview.ToArray());
         }
         return all;
     }

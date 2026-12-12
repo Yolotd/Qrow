@@ -38,6 +38,11 @@ html,body,#panel,#panel .native{background:transparent}
 .native .device .next{flex:none}
 .native .forms p,.native .note{overflow-wrap:anywhere}
 .native .connection{padding:10px 0}
+.native .accountLine{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 4px 6px;padding:7px 0;font-size:13px;border-bottom:1px solid var(--line)}
+.native .accountLine span{overflow-wrap:anywhere;min-width:0}
+.native .accountLine small{flex:none;color:var(--blue);font-size:12px;font-weight:600}
+.native .inactive,.native .inactive small{color:var(--sub);font-weight:400}
+.native .alternate{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .native .connection>.action,.native .portals{margin:6px 4px 6px 0}
 .native .portals{display:flex;flex-wrap:wrap;gap:6px}
 .native .empty{min-height:112px;display:grid;align-content:center;text-align:center;gap:6px}

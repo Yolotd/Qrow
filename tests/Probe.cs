@@ -2,11 +2,110 @@ using System;
 using System.Text;
 using System.Linq;
 using System.Diagnostics;
+using System.IO;
+using System.Threading.Tasks;
 namespace Quota {
 class Probe {
+    sealed class Chunks:TextReader {
+        readonly string[] parts;
+        int index;
+        public Chunks(params string[] parts){this.parts=parts;}
+        public override Task<int> ReadAsync(char[] buffer,int start,int count){
+            if(index==parts.Length)throw new Exception("Waited for CLI shutdown");
+            var part=parts[index++];
+            part.CopyTo(0,buffer,start,part.Length);
+            return Task.FromResult(part.Length);
+        }
+    }
+    static async Task GoogleChecks(){
+        const string head=@"{""status"":""SUCCESS"",""num_turns"":0,""command"":{""name"":""usage"",""data"":{""groups"":[{""buckets"":[{""id"":""gemini-5h"",""window"":""5h"",""remaining_fraction"":0.58}";
+        const string tail="]}]}}}";
+        var early=await Readers.GoogleOutput(new Chunks(head,"]}","]}", "}}\n"));
+        Check(early.Item2&&early.Item1.TrimEnd()==head+tail);
+        foreach(var invalid in new[]{head,head.Replace("SUCCESS","ERROR")+tail,head.Replace(":0,",":1,")+tail,head.Replace("usage","login")+tail,head.Replace("0.58","1.2")+tail})
+            Check(!(await Readers.GoogleOutput(new StringReader(invalid))).Item2);
+        var gate=new GoogleFlight();
+        var blocked=new TaskCompletionSource<Provider>();
+        var first=gate.Start(()=>blocked.Task,1000);
+        var again=gate.Start(()=>throw new Exception("Duplicate request"),1012);
+        Check(first==again&&!again.IsCompleted);
+        blocked.SetResult(new Provider(1,"","",true));
+        await again;
+        var next=gate.Start(()=>blocked.Task,1030);
+        Check(next!=first);await next;
+        var ag=new Provider(1,"","",true){rows={new Bucket{reset=1071}}};
+        Check(!GoogleFlight.CanPrepare(1047,1000,1060,1,ag));
+        Check(GoogleFlight.CanPrepare(1048,1000,1060,1,ag));
+        Check(!GoogleFlight.CanPrepare(1048,1000,1059,1,ag));
+        ag.rows[0].reset=1060;
+        Check(!GoogleFlight.CanPrepare(1048,1000,1060,1,ag));
+        ag.rows[0].reset=1071;
+        gate.Prepare(1048,()=>Task.FromResult(ag));
+        gate.Prepare(1049,()=>throw new Exception("Duplicate preparation"));
+        Check(await gate.Start(()=>throw new Exception("Discarded preparation"),1060)==ag);
+        Check(await gate.Start(()=>blocked.Task,1075)!=ag);
+        Check(Readers.GoogleRetryDelay(Readers.QueryFailure,3500)==8500);
+        Check(Readers.GoogleRetryDelay(Readers.QueryFailure,38000)<0);
+        Check(Readers.GoogleRetryDelay("请求过于频繁，请稍后刷新",100)<0);
+        Check(Readers.GoogleRetryDelay("请先在官方客户端登录，再刷新",200)<0);
+        Console.WriteLine("Google split frame, early result, rejected responses, shared query, schedule and reset PASS");
+    }
     static void Check(bool truth){ if(!truth)throw new Exception("Test failed"); }
+    static void CodexChecks(){
+        var who=new {account=new{type="chatgpt",email="tester@example.invalid",planType="plus"}};
+        var sessions=new {activeSessionId="active-session",sessions=new[]{
+            new{sessionId="active-session",isActive=true,email=who.account.email},
+            new{sessionId="inactive-session",isActive=false,email="second@example.invalid"}}};
+        var paid=new {planType="plus",primary=new{usedPercent=24,windowDurationMins=10080}};
+        var free=new {planType="free",primary=new{usedPercent=0,windowDurationMins=300}};
+        Provider Load(object account,object result){
+            var p=new Provider(0,"Codex","",true);
+            Readers.OpenAI(p,Readers.Json(new{identity=account,sessions,limits=new{result}}));
+            return p;
+        }
+        var current=Load(who,new{rateLimits=free,rateLimitsByLimitId=new{codex=paid,codex_other=free}});
+        Check(current.account=="te•••r@example.invalid"&&current.otherAccounts.SequenceEqual(new[]{"se•••d@example.invalid"}));
+        Check(current.plan=="Plus"&&current.Primary().period=="每周"&&current.Primary().left==76&&current.rows.Count==2);
+        var display=Readers.Json(current);
+        Check(!display.Contains("tester@")&&!display.Contains("second@")&&!display.Contains("active-session"));
+        var mismatch=Load(who,new{rateLimits=free});
+        Check(mismatch.note!=""&&!mismatch.HasValue()&&mismatch.plan=="Plus");
+        var another=Load(new{account=new{type="chatgpt",email="changed@example.invalid",planType="plus"}},new{rateLimits=paid});
+        Check(!another.HasValue()&&another.account=="");
+        Check(!Load(new{account=(object)null},new{rateLimits=free}).HasValue());
+        Check(!Load(who,new{rateLimitsByLimitId=new{codex_other=free}}).HasValue());
+        Check(!Load(who,new{rateLimits=new{primary=new{windowDurationMins=300}}}).HasValue());
+        Check(!Load(who,new{rateLimits=new{primary=new{usedPercent=(int?)null}}}).HasValue());
+        Check(Load(who,new{rateLimits=new{primary=new{usedPercent=0}}}).Primary().left==100);
+        Console.WriteLine("Codex masked accounts, profile mismatch, primary bucket and explicit zero PASS");
+    }
     static void Main(string[] args){
         Console.OutputEncoding=Encoding.UTF8;
+        if(args.Contains("--codex")){
+            var c=new Provider(0,"Codex","",true);
+            Readers.ReadCodex(c,new Detection()).GetAwaiter().GetResult();
+            Console.WriteLine("masked="+c.account.Contains("•••")+" sessions="+c.sessionCount+" inactive="+c.otherAccounts.Count+" alternate="+(c.alternate!=null)+" plan="+(c.plan!="")+" windows="+c.rows.Count+" "+c.note);
+            if(!c.HasValue())Environment.ExitCode=3;
+            return;
+        }
+        if(args.Contains("--google")){
+            var clock=Stopwatch.StartNew();
+            var d=new Detection();
+            Console.WriteLine("detectionMs="+clock.ElapsedMilliseconds+" bundled="+d.Bundled);
+            var gate=new GoogleFlight();
+            if(args.Contains("--prepare")){
+                gate.Prepare(Readers.Now,()=>Readers.GoogleQuota(d));
+                Task.Delay(12000).GetAwaiter().GetResult();
+            }
+            long scheduled=clock.ElapsedMilliseconds;
+            var ag=gate.Start(()=>Readers.GoogleQuota(d),Readers.Now).GetAwaiter().GetResult();
+            Console.WriteLine("waitAfterDueMs="+(clock.ElapsedMilliseconds-scheduled));
+            Console.WriteLine("quotaMs="+clock.ElapsedMilliseconds+" windows="+ag.rows.Count+" "+ag.note);
+            if(!ag.HasValue())Environment.ExitCode=3;
+            return;
+        }
+        GoogleChecks().GetAwaiter().GetResult();
+        CodexChecks();
         var meter=new Provider(0,"test","",true);
         var sources=new[]{meter};
         Check(RefreshPolicy.Next(1000,5,sources)==1300);
@@ -16,9 +115,9 @@ class Probe {
         meter.rows.Add(new Bucket{reset=1100,left=100});
         Check(RefreshPolicy.Next(1000,5,sources)==1100&&RefreshPolicy.Next(1000,1,sources)==1060);
         Check(RefreshPolicy.Next(1100,5,sources)==1400);
-        Readers.OpenAI(meter,@"{""result"":{""rateLimits"":{""primary"":{""windowDurationMins"":300}}}}");
-        Check(meter.rows.Count==1);
         meter.rows.Clear();
+        Readers.OpenAI(meter,@"{""result"":{""rateLimits"":{""primary"":{""windowDurationMins"":300}}}}");
+        Check(meter.rows.Count==0);
         Readers.OpenAI(meter,@"{""result"":{""rateLimits"":{""primary"":{""usedPercent"":100,""windowDurationMins"":300}}}}");
         Check(meter.Primary().left==0);
         Console.WriteLine("Refresh deadlines, clock changes, missed ticks, missing values and depleted quota PASS");

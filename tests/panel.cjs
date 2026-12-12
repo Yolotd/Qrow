@@ -58,6 +58,25 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  const withLeft=left=>({...payload,items:items.map((p,i)=>i?p:{...p,rows:[sample('5h','Codex','5 小时',left)]})});
  const reading=()=>el('windows:0').locator('.value').textContent();
  await inject(withLeft(100));assert.equal(await reading(),'100%');
+ await inject(withLeft(null));assert.equal(await reading(),'—');
+ const accounts={...payload,items:items.map((p,i)=>i?p:{...p,account:'te•••r@example.invalid',plan:'Plus',otherAccounts:['se•••d@example.invalid'],updatedAt:payload.time,
+   rows:[sample('other','Other','5 小时',100),sample('main','Codex','每周',76)],
+   alternate:{name:'Codex',plan:'Pro',account:'de•••t@example.invalid',rows:[sample('main','Codex','5 小时',42)]}})};
+ await inject(accounts);assert.equal(await reading(),'76%');
+ await click('windows:0');
+ assert.deepEqual(await page.locator('.accountLine span').allTextContents(),['te•••r@example.invalid','se•••d@example.invalid','de•••t@example.invalid']);
+ assert.equal(await page.locator('.group h3').first().innerText(),'Codex');
+ assert.equal(await page.locator('.inactive .value').count(),0);
+ assert.equal(await page.locator('.alternate .value').textContent(),'42%');
+ if(process.argv.includes('--preview')){
+   await page.waitForTimeout(650);
+   await page.screenshot({path:path.resolve(__dirname,'../build/checks/account-example.png')});
+ }
+ for(const width of [260,336,410]){await page.setViewportSize({width,height:540});await check()}
+ await click('home');
+ const slow={...accounts,items:accounts.items.map(p=>p.id===1?{...p,pending:true}:p)};
+ await inject(slow);assert.equal(await reading(),'76%');assert.match(await page.locator('footer').innerText(),/AG 刷新中/);
+ await click('windows:0');assert.doesNotMatch(await page.locator('.intro').innerText(),/刷新中/);await click('home');
  await inject({...payload,busy:true,items:withLeft(100).items.map(p=>({...p,pending:true}))});
  assert.equal(await reading(),'—');assert.doesNotMatch(await el('windows:7').innerText(),/12\.30/);
  assert.equal(await page.locator('.rail').count(),0);

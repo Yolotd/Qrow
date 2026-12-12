@@ -53,7 +53,7 @@ function Summary({p,used,now,view}){
  const secondary=extra&&amount(extra,used,now)
  const subtitle=r?(r.group!==p.name?r.group:''):'API 余额'
  return <button className={'summary item'+(!r?' monetary':'')} data-act={'windows:'+p.id} onClick={view} title={'查看 '+p.name+' 的'+(r?'全部额度':'余额')}>
-  <span className="label"><Logo id={p.id}/><b>{p.name}</b><small>{p.plan||subtitle}</small></span>
+  <span className="label"><Logo id={p.id}/><b>{p.name}</b><small title={p.account||undefined}>{[p.plan||subtitle,p.account].filter(Boolean).join(' · ')}</small></span>
   {r?<span className="primary"><span className="period">{r.period}</span><Value {...{r,used,now}}/></span>:<Balances p={p}/>}<Icon n="next"/>
   {r&&<>
    <Rail {...{r,used,now}}/>
@@ -102,10 +102,19 @@ function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu}){
   </Popover>}
  </nav>
 }
-function Connect({p,refresh}){
+function AccountLine({p}){
+ if(!p.account)return null
+ return <div className="accountLine"><span>{p.account}</span><small>{p.plan}</small></div>
+}
+function OtherAccounts({p}){
+ return p.otherAccounts?.map((name,i)=><div key={i} className="accountLine inactive"><span>{name}</span><small>未激活</small></div>)
+}
+function Connect({p,refresh,used,now}){
  const routes=regions[p.id]
  return <div className="connection">
   <div className="line"><b>{p.via}</b><small>{connected(p)?'已连接':p.detected?'已识别':'未识别'}</small></div>
+  <AccountLine p={p}/><OtherAccounts p={p}/>
+  {p.alternate&&<Alternate p={p.alternate} used={used} now={now}/>}
   {p.note&&<p>{p.note}</p>}
   {p.regions?.map(r=><p key={r.label}>{r.label} · {r.connected?'已连接':r.note||'未连接'}</p>)}
   {routes?<><div className="portals">
@@ -115,6 +124,24 @@ function Connect({p,refresh}){
   p.action&&<Action className="accent" data-act={'link:'+p.id} onClick={()=>send('link:'+p.id)}>官方安装指引 ↗</Action>}
   <Action data-act="refresh" onClick={refresh}>重新检测</Action>
  </div>
+}
+function QuotaGroups({p,used,now}){
+ const groups=[...new Set(p.rows.map(r=>r.group))]
+ if(p.id===0&&groups.includes('Codex'))groups.unshift(...groups.splice(groups.indexOf('Codex'),1))
+ return groups.map(group=><section key={group} className="block group">
+  {group&&(groups.length>1||group!==p.name&&group!==p.plan)&&<h3>{group}</h3>}
+  {p.rows.filter(r=>r.group===group).map((r,i)=><div className="periodrow" key={r.key||i}>
+   <span className="heading">{r.period}额度<Value {...{r,used,now}}/></span>
+   <Rail {...{r,used,now}}/>
+   <span className="meta"><Icon n="clock"/>{timing(r.reset,now)}</span>
+  </div>)}
+ </section>)
+}
+function Alternate({p,used,now}){
+ return <section className="alternate"><h3>默认目录</h3><AccountLine p={p}/>
+  {p.note&&<p className="note">{p.note}</p>}
+  <QuotaGroups {...{p,used,now}}/><OtherAccounts p={p}/>
+ </section>
 }
 function Details({p,visible,used,now,tabs,reload,status,go,turn,menu,setMenu,motion}){
  const multiple=visible.length>1
@@ -127,17 +154,12 @@ function Details({p,visible,used,now,tabs,reload,status,go,turn,menu,setMenu,mot
   </div>
   <div className="scroll content" key={p.id}>
    <div className="natural data">
-    <section className="intro"><div><h2>{p.name}</h2><small>{[p.plan,status].filter(Boolean).join(' · ')}</small></div>{p.rows.length>0&&tabs}</section>
+    <section className="intro"><div><h2>{p.name}</h2><small>{[!p.account&&p.plan,status].filter(Boolean).join(' · ')}</small></div>{p.rows.length>0&&tabs}</section>
+    <AccountLine p={p}/>
     {p.note&&<p className="note">{p.note}</p>}
     {p.balances.map(b=><div className="line funds" key={b.currency}><span>{b.currency==='CNY'?'人民币余额':'美元余额'}</span><strong className="balance">{money(b)}</strong></div>)}
-    {[...new Set(p.rows.map(r=>r.group))].map(group=><section key={group} className="block group">
-     {group&&group!==p.name&&group!==p.plan&&<h3>{group}</h3>}
-     {p.rows.filter(r=>r.group===group).map((r,i)=><div className="periodrow" key={r.key||i}>
-      <span className="heading">{r.period}额度<Value {...{r,used,now}}/></span>
-      <Rail {...{r,used,now}}/>
-      <span className="meta"><Icon n="clock"/>{timing(r.reset,now)}</span>
-     </div>)}
-    </section>)}
+    <QuotaGroups {...{p,used,now}}/><OtherAccounts p={p}/>
+    {p.alternate&&<Alternate p={p.alternate} used={used} now={now}/>}
    </div>
   </div>
   {multiple&&<PlatformNav {...{p,visible,used,now,motion,turn,menu,setMenu}} back={()=>go('home')}/>}
@@ -162,7 +184,9 @@ function App(){
  const go=value=>{setMenu(false);setPage(value)}
  const turn=id=>{setActive(id);go('detail')}
  const back=()=>{if(page==='home')send('hide');else go(page==='info'?'all':'home')}
- const status=cooldown||(busy?'正在刷新…':data.failed?'部分读取失败':time?(items.some(connected)?stamp(time)+' 更新':'未读到额度'):'暂未更新')
+ const waitingForGoogle=!busy&&items[1]?.pending&&!hidden.includes(1)
+ const status=cooldown||(busy?'正在刷新…':waitingForGoogle?'AG 刷新中':data.failed?'部分读取失败':time?(items.some(connected)?stamp(time)+' 更新':'未读到额度'):'暂未更新')
+ const detailStatus=cooldown||(p?.pending?'正在刷新…':p?.updatedAt?stamp(p.updatedAt)+' 更新':status)
  function pref(key,value){
   setData(old=>({...old,[key]:value}))
   send(key+':'+Number(value))
@@ -234,7 +258,7 @@ function App(){
  },[open,page,active,data])
  const tabs=<GlassTabs aria-label="显示额度" className="mode" size="sm" value={used?'used':'left'} options={modes} onValueChange={v=>pref('used',v==='used')}/>
  const reload=<Tool icon="refresh" action="refresh" name="刷新额度" cl={busy?'spin':''} act={refresh}/>
- const empty=<div className="empty">{busy?'正在读取本机额度…':'暂无可显示的额度'}<small>{busy?'':'我的 AI · 连接状态'}</small></div>
+ const empty=<div className="empty">{busy||waitingForGoogle?'正在读取本机额度…':'暂无可显示的额度'}<small>{busy||waitingForGoogle?'':'我的 AI · 连接状态'}</small></div>
  const title={all:'我的 AI',settings:'显示设置',about:'关于',info:p?.name}
  function home(){
   return <>
@@ -260,7 +284,7 @@ function App(){
     </>:empty)}
     {page==='info'&&p&&<>
      {connected(p)&&!hidden.includes(p.id)&&<Action onClick={()=>turn(p.id)}>查看{p.id===7?'余额':'额度'}<Icon n="next"/></Action>}
-     <Connect {...{p,refresh}}/>
+     <Connect {...{p,refresh,used,now}}/>
     </>}
     {page==='settings'&&<>
      <p>弹窗宽度</p><Choices label="弹窗宽度" options={['自动','宽版','紧凑','窄版']} value={Math.max(0,widthValues.indexOf(width))} change={i=>pref('width',widthValues[i])}/>
@@ -281,7 +305,7 @@ function App(){
   <div className="frame">
    <GlassCard className={'quota-shell shell '+(page==='home'?'main':detail?'details':'other')} {...glass}>
     <span className="dust" aria-hidden="true"/>
-    {page==='home'?home():detail?<Details {...{p,visible,used,now,tabs,reload,status,go,turn,menu,setMenu,motion}}/>:other()}
+    {page==='home'?home():detail?<Details {...{p,visible,used,now,tabs,reload,go,turn,menu,setMenu,motion}} status={detailStatus}/>:other()}
    </GlassCard>
   </div>
  </div>

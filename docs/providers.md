@@ -2,7 +2,7 @@
 
 ## Windows 读取逻辑
 
-- [Codex App Server](https://learn.chatgpt.com/docs/app-server) 使用标准输入输出初始化后只发 `account/rateLimits/read`。先查 Windows 商店包，另查卸载登记、用户目录、npm 常见安装路径和 PATH。保留原始周期，按已用百分比换算剩余。
+- [Codex App Server](https://learn.chatgpt.com/docs/app-server) 通过 `account/read` 核对登录和套餐，`account/rateLimits/read` 查询额度，优先使用 `rateLimitsByLimitId.codex`。缺少用量字段、账号发生变化或套餐冲突时不显示未经核实的百分比。仅在识别到主额度时显示其余分组。额外尝试本机接口定义中的 `accountSession/list`，旧版不支持时仅显示当前账号。未激活会话没有独立额度查询参数，不代用户切换。使用自定义本机 `CODEX_HOME` 时优先查询该目录，默认目录独立展示，其他 Windows 用户的目录不参与扫描。
 - [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 通过 `agy usage --json` 获取模型组及窗口。仅处理成功、零轮次的 usage 数据。只采集比例与重置时间。个人用户使用 Google 账号登录，Gemini API Key 模式不可用。未找到客户端时展示安装指引。首次登录始终由用户在官方客户端完成。
 - [GitHub CLI](https://cli.github.com/) 使用已登录的 github.com 账号查询 Copilot 的高级请求。企业权限、计费变更或额度上限缺失会使比例不可用。Microsoft Copilot 不等同 GitHub Copilot。
 - [Claude Code](https://code.claude.com/docs/en/statusline) 尝试实验性的 `get_usage` 控制请求，识别 5 小时、每周和模型窗口。若返回 `rate_limits_available=false`，显示原因。保持原有状态栏配置。商店版 Claude 只做安装检测。Cursor 需专门的订阅授权，当前不从编辑器提取会话。[Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs) 在命令可用时执行 `grok usage --json`，兼容已知的新旧计费字段。仅返回交互查询提示时不继续操作。Gemini CLI 与 Antigravity 不合并。DeepSeek 的[余额接口](https://api-docs.deepseek.com/api/get-user-balance/)按币种计价，不作为时间窗口。
