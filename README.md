@@ -1,14 +1,16 @@
-# AI 额度 · Windows 11
+# Qrow · AI 额度 · Windows 11
 
-Windows 11 x64 测试版。在任务栏天气右侧查看 AI 图标和百分比，点击展开额度面板。在无法确定安全空位、全屏或任务栏自动隐藏时，可用托盘图标。
+Windows 11 x64 测试版。在任务栏天气右侧查看 AI 图标和用量，点击查看平台详情。点击「+N」打开总览，点弹窗外收起。在无法确定安全空位、全屏或任务栏自动隐藏时，可用托盘图标。
 
 ## 安装与使用
 
-- 在 Windows 11 打开 `AIQuota-Setup.exe`，安装到当前用户的 `%LOCALAPPDATA%\Programs\AIQuotaWin`。开始菜单会增加“AI 额度”。退出后再次运行安装包可更新或卸载。安装包尚未签名。
-- 也可将 `AIQuota-win-x64.zip` 完整解压后运行 `AIQuota.exe`。需要 Windows 自带的 .NET Framework 4.8 和 [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。无需 Node.js 或 .NET SDK 即可使用主程序。
+- 在 Windows 11 打开 `Qrow-Setup.exe`，安装到当前用户的 `%LOCALAPPDATA%\Programs\AIQuotaWin`。开始菜单会增加“Qrow”。退出后再次运行安装包可更新或卸载。安装包尚未签名。
+- 也可将 `Qrow-win-x64.zip` 完整解压后运行 `Qrow.exe`。需要 Windows 自带的 .NET Framework 4.8 和 [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。无需 Node.js 或 .NET SDK 即可使用主程序。
 - 反重力使用 Google 的 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)。已安装用户直接使用。缺失时可在安装向导中选装官方组件，按 Google 当前发布清单核对 SHA-512 和 Google LLC 数字签名，仅放在应用目录。也可从官网自行安装。Git 仓库和分发包不含 Google 可执行文件。
-- 只显示有有效读数的平台，每个平台占一行。有 5 小时窗口时默认优先。点击平台可选择模型组和周期，首页与任务栏保持一致。手选优先，周期消失时恢复默认。没有可用上限时不猜百分比。
-- 点「我的 AI」查看各平台的识别状态和诊断。右上角可刷新，设置里可选择每 5、10 或 15 分钟更新。右键托盘可退出。不设置开机自启。
+- 只显示有有效读数的平台，每个平台占一行。首页与任务栏优先显示 5 小时额度，其次每周，再显示其余可用周期。详情按模型组只读展示。没有可用上限时不猜百分比。
+- 点「我的 AI」查看各平台的识别状态和诊断。点刷新按钮可立即查询，连续查询至少间隔 12 秒。右键托盘可退出。不设置开机自启。
+- 程序启动时查询，收起后保持后台刷新。默认每 5 分钟，设置可切换 1、5、10 或 15 分钟。距本轮开始满 1 分钟再打开弹窗会补查，返回的重置时间早于下次轮询时会提前查询。休眠期间无法查询，恢复后检查是否到期。查询不重叠，耗时过长时等待本轮结束。
+- 正在重查的平台用「—」代替旧数字，查询失败后移除失效读数，可到「我的 AI」查看原因。刷新时间是本机完成查询的时间，服务商可能有统计延迟。
 - 这是独立浮窗，不修改 Windows Explorer。任务栏适配以主显示器、底部居中排列为主。其他位置和自定义外壳可能只显示托盘。
 
 ## 数据源和边界
@@ -20,9 +22,12 @@ Windows 11 x64 测试版。在任务栏天气右侧查看 AI 图标和百分比�
 |GitHub Copilot|已登录的 GitHub CLI 查询额度快照。该接口未公开承诺兼容，缺少有效上限时显示原因|
 |Kimi Code、智谱 BigModel 与 Z.ai、MiniMax|国内和海外分别授权，已验证六条路径的未授权响应和额度样例，尚待真实订阅验证。见[配置与参考](docs/providers.md)|
 |Claude Code、Grok Build|尝试 CLI 只读查询，部分账号或客户端不会返回可用额度，桌面版已登录也可能没有 CLI 授权。|
-|Cursor、Gemini CLI、DeepSeek|提供检测或说明。DeepSeek API 余额不折算成订阅额度|
+|Cursor、Gemini CLI|提供检测或说明|
+|DeepSeek|本机授权后查询 API 余额，按人民币或美元分别显示，切换「已用」不改变余额。通过样例验证，未验证真实付费账号|
 
 没有输入额度的表单。程序不调用聊天或生成接口，不提取浏览器 Cookie，不读取会话正文。使用已存在的命令行登录会向相应平台查询。个人设置和可选的分区授权分别加密保存在当前用户的本机目录。打开「我的 AI」进入平台的「本机授权」可连接或断开对应的套餐。分发版不保留额度历史，不含开发用的诊断截图功能。测试用截图和控制台输出可能带有个人额度，禁止作为公开演示资料。
+
+第三方授权、代码出处和品牌使用范围见[许可核查表](docs/licensing.md)。
 
 ## 从源码构建
 
@@ -34,7 +39,7 @@ npm.cmd ci --prefix src/ui --ignore-scripts --no-audit --no-fund
 ./tools/test.ps1
 ```
 
-构建脚本获取微软 WebView2 SDK 并校验哈希，编译 WinForms、前端、安装器和离线读取器测试。产物位于 `dist/`。外部测试可分发 `AIQuota-Tester.zip`，内含安装包和[测试须知](docs/testing.md)。另有便携 ZIP 和 SHA-256 校验文件，勿打包本机整个运行目录。可选的 `./tools/test.ps1 -Live` 使用当前用户已登录的客户端查询真实额度，执行隔离的原生交互测试。测试不会控制第三方窗口。
+构建脚本获取微软 WebView2 SDK 并校验哈希，编译 WinForms、前端、安装器和离线读取器测试。产物位于 `dist/`。外部测试可分发 `Qrow-Tester.zip`，内含安装包和[测试须知](docs/testing.md)。另有便携 ZIP 和 SHA-256 校验文件，勿打包本机整个运行目录。可选的 `./tools/test.ps1 -Live` 使用当前用户已登录的客户端查询真实额度，执行隔离的原生交互测试。测试不会控制第三方窗口。
 
 可选界面回归测试需要 Edge 和 Node.js 可加载的 `playwright` 模块。构建后运行 `node tests/panel.cjs`。该测试只使用合成样例。
 

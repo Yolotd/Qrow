@@ -1,52 +1,73 @@
-html,body{background:linear-gradient(135deg,#fbfdff,#e8f2fe 48%,#f3f5fc);margin:0}
-html.dark,html.dark body{background:linear-gradient(135deg,#222e40,#172438 80%,#192235)}
-#panel[data-look="1"]{width:calc(100vw - 2px);max-height:calc(100vh - 2px);inset:auto 1px 1px;position:fixed}
-#panel[data-look="1"] .quota-shell{background:linear-gradient(145deg,#ffffff66,#edf5ff33)}
-.dark #panel[data-look="1"] .quota-shell{background:linear-gradient(145deg,#141c3055,#12233733)}
-#panel .top{min-height:56px;padding:10px 13px 10px 17px}
-#panel .bottom{min-height:46px;gap:6px;padding:6px 14px}
-#panel .top h1{font-size:16px;gap:8px}
-#panel .summary .name{font-size:15px;gap:8px}
-#panel .summary .value{font-size:24px}
-#panel .summary .info{font-size:12px}
-#panel .summary .brand{width:23px;height:23px}
-#panel .square{width:29px;height:29px}
-#panel .summary .chev{width:13px}
-#panel .bottom small{margin-left:auto}
-#panel .top h1 small{font-size:11px;font-weight:500}
-.welcome{padding:31px 15px;text-align:center;font-weight:500}
-.group{padding:4px 5px 8px;margin:0;display:flow-root}
-.group h2{font-size:14px;margin:7px 10px;color:var(--ink)}
-.group .subrow{background:#8aaace0c}
-.group .subrow b{font-size:14px;font-weight:500}
-.group .subrow .value{font-size:21px!important}
-.radio-dot{width:13px;height:13px;border-radius:50%;border:1px solid var(--muted)}
-.radio-dot.picked{border:4px solid var(--accent)}
-.welcome small{display:block;font-weight:400;margin:9px auto;max-width:265px;line-height:1.7}
-.dotmark{display:inline-flex;align-items:center;gap:3px;height:22px;width:21px}
-.dotmark i{width:5px;height:13px;border-radius:3px;background:#67ade7}
-.dotmark i:nth-child(2){height:21px;background:#1476cb}
-.dotmark i:last-child{height:17px;background:#3894d8}
-.state-tag{padding-right:1px}
-.primary:disabled{opacity:.65}
-.device small{line-height:17px}
-.portals{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.portals button{justify-content:center;min-height:38px}
-.portals .authorize{grid-column:1/-1;font-weight:600}
-.device .provider-name small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.summary .name small,.top h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.summary .name small{max-width:128px}
-.dark .check span.yes{color:#90ead4}
-.dark .check span:not(.yes):last-child{color:#ffc085}
-.ghost:hover{background:#79abd744}
-.ghost{background:#9ebade26;padding:7px 10px;color:var(--accent);font-size:13px}
-.tick{color:var(--accent);font-size:12px}
-.bottom .reset{color:var(--accent);font-size:12px}
-#panel .my-link{font-size:12px;padding:6px 4px;text-decoration:none}
-.live-tools{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
-.live-tools button{flex-grow:1}
-.dark img.mono{filter:invert(1)}
-.spin svg{animation:spin 1.6s infinite linear}
-@keyframes spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.spin svg{animation:none}}
-@media(max-width:370px){#panel .top h1{font-size:14px}#panel .summary .value{font-size:21px}#panel .summary .name{gap:5px}#panel .summary .name small{display:none}.info .tail{font-size:11px}}
+/* Native host sizes the whole WebView. No desktop capture or simulated taskbar. */
+html,body,#panel{margin:0;width:100%;height:100%;overflow:hidden}
+#panel .native{height:100%;width:100%;overflow:clip;justify-content:flex-end;background:radial-gradient(ellipse at 15% 90%,#71caff,transparent 63%),linear-gradient(144deg,#d2eaff,#a6d3ff 50%,#98aef9)}
+.dark #panel .native{background:radial-gradient(ellipse at 16% 90%,#265889,transparent 66%),linear-gradient(144deg,#4b5c74,#344e70 60%,#3e477a)}
+.native .frame{width:100%;max-width:100%;margin:0;flex:none;overflow:clip}
+.native .shell{height:100dvh;max-height:100dvh}
+.native .content{flex:1 1 auto}
+.native .natural{box-sizing:border-box;min-height:0}
+.native .main .list{max-height:none}
+.native .frames,.native .shell,.native .content{min-width:0}
+.native .label b,.native .label small,.intro small,.providerName small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.native .label b{flex-shrink:0}
+.native .label small{min-width:0}
+.native .appIcon{width:24px;height:24px;display:block}
+.native .intro>div{min-width:0}
+.native .intro .mode{flex:none}
+.native .line,.native .forms button,.native .device{display:flex;align-items:center;gap:8px;min-width:0}
+.native .line{justify-content:space-between}
+.native .forms .line button,.native .connection button,.native .other header button:not(.tool){padding:8px 10px;border-radius:10px;background:var(--wash);color:var(--blue);font-size:13px}
+.native .forms .accent{background:#095eba;color:white}
+.native .forms .line button:hover,.native .connection button:hover,.native .device button:hover{background:var(--hover);color:var(--ink)}
+.native .forms small,.native .tag,.note,.empty small{font-size:12px;color:var(--sub)}
+.native .forms>button small{margin-left:auto}
+.native .device{border-bottom:1px solid var(--line);padding:2px 0;gap:3px}
+.native .device button{padding:8px 5px;border-radius:10px;text-align:left}
+.native .device button:first-child{flex:1}
+.native .device .visibility{flex:none}
+.native .device .providerName{min-width:0;flex:1}
+.native .device .providerName small{display:block;margin-top:2px}
+.native .device .tag{white-space:nowrap;flex:none}
+.native .device .next{flex:none}
+.native .forms p,.native .note{overflow-wrap:anywhere}
+.native .connection{padding:10px 0}
+.native .connection>.action,.native .portals{margin:6px 4px 6px 0}
+.native .portals{display:flex;flex-wrap:wrap;gap:6px}
+.native .empty{min-height:112px;display:grid;align-content:center;text-align:center;gap:6px}
+.native .about{padding:16px 4px 0;text-align:center}
+.native .about .appIcon{width:52px;height:52px;margin:0 auto 8px}
+.native .balanceSpacer{height:4px}
+.native .provider{width:100%}
+.native .provider .tabName{max-width:100%;text-overflow:ellipsis;overflow:hidden}
+.native .platformTabs{max-width:100%}
+.native .platformTabs:has(button:only-of-type){max-width:74px}
+.native .platformTabs:has(button:nth-of-type(2):last-of-type){max-width:150px}
+.native .platformTabs:has(button:nth-of-type(3):last-of-type){max-width:224px}
+.native .platformTabs:has(button:nth-of-type(4):last-of-type){max-width:298px}
+.native nav{justify-content:center}
+.native .summary.monetary{grid-template-columns:minmax(0,1fr) auto 15px;height:auto;min-height:72px}
+.balances{display:grid;gap:1px;max-width:clamp(120px,45vw,185px);overflow-wrap:anywhere}
+.balance{font-size:20px;white-space:normal;overflow-wrap:anywhere;min-width:0}
+.funds{padding:12px 3px;border-top:1px solid var(--line)}
+.funds span{white-space:nowrap}
+.platformPopup .pop button:has(.balances){height:auto;min-height:37px}
+.platformPopup .balance{font-size:12px;font-weight:600;max-width:95px;letter-spacing:0}
+@container(max-width:379px){
+ .native .summary.monetary{grid-template-columns:minmax(0,1fr) auto;min-height:55px}
+ .native .forms{padding:8px}
+ .native .detailActions{gap:1px;padding-inline:6px}
+ .native .item:not(.monetary){grid-template-columns:minmax(92px,116px) minmax(26px,1fr) auto;gap:4px}
+ .native .label b{flex-shrink:1}
+ .native .meta .reset{min-width:0;overflow:hidden;text-overflow:ellipsis}
+ .native .secondary{flex:none}
+ .native .heading{flex-wrap:wrap}
+ .native .balance{font-size:18px}
+}
+@container(max-width:307px){
+ .native header .appIcon{display:none}
+ .native .item:not(.monetary){grid-template-columns:22px minmax(24px,1fr) auto}
+ .native .device button{gap:4px}
+ .native .tag{font-size:11px}
+ .native .intro h2{font-size:14px;overflow-wrap:anywhere}
+ .native .detailActions button:not(.tool){padding-inline:5px}
+}

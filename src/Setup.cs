@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Threading.Tasks;
 using System.Net;
 using System.Diagnostics;
@@ -16,27 +17,136 @@ namespace Quota {
 internal sealed class Setup:Form {
     const string ManifestUrl="https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json";
     readonly string folder=Path.Combine(Detection.Local,"Programs","AIQuotaWin");
-    readonly string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"AI 额度.lnk");
-    readonly CheckBox google=new CheckBox{Text="添加 Google 官方额度组件 agy（约 284 MB）",AutoSize=true,Left=24,Top=119};
-    readonly CheckBox launch=new CheckBox{Text="安装后启动",AutoSize=true,Checked=true,Left=24,Top=156};
-    readonly Label status=new Label{Text="仅安装至当前用户，不修改 PATH，不设置开机启动。",Left=24,Top=65,Width=423,Height=48};
-    readonly Button start=new Button{Text="安装",Left=313,Top=202,Width=110,Height=36,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(15,101,190),ForeColor=Color.White};
-    readonly Button remove=new Button{Text="卸载",Left=22,Top=202,Width=80,Height=36};
-    bool active;
-    internal Setup(){
-        Text="AI 额度 · 安装";Font=new Font("Microsoft YaHei UI",9.5f);AutoScaleMode=AutoScaleMode.Dpi;
-        StartPosition=FormStartPosition.CenterScreen;ClientSize=new Size(450,259);BackColor=Color.FromArgb(244,249,255);
-        MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
-        var title=new Label{Text="AI 额度   Windows 11 测试版",AutoSize=true,Font=new Font(Font.FontFamily,15,FontStyle.Bold),Top=20,Left=21};
-        Controls.AddRange(new Control[]{title,status,google,launch,remove,start});
-        bool installed=File.Exists(Path.Combine(folder,"AIQuota.exe"));
-        remove.Visible=installed;if(installed)start.Text="更新";
-        if(new Detection().Agy!=null||File.Exists(Path.Combine(folder,"providers","agy.exe"))){
-            google.Text="已找到 Antigravity CLI，无需额外下载";google.Enabled=false;
+    readonly string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Qrow.lnk");
+    static readonly Color Ink=Color.FromArgb(20,20,22);
+    static readonly Color Blue=Color.FromArgb(47,104,190);
+    static GraphicsPath Shape(float x,float y,float w,float h,float radius){
+        var path=new GraphicsPath();float d=radius*2;
+        path.AddArc(x,y,d,d,180,90);path.AddArc(x+w-d,y,d,d,270,90);
+        path.AddArc(x+w-d,y+h-d,d,d,0,90);path.AddArc(x,y+h-d,d,d,90,90);
+        path.CloseFigure();return path;
+    }
+    static void Tile(Graphics g,Color color,float x,float y,float w,float h,float r){
+        using(var path=Shape(x,y,w,h,r))using(var brush=new SolidBrush(color))g.FillPath(brush,path);
+    }
+    static void Caption(Graphics g,string text,Color color,float x,float y,float size,bool bold=false,string family="Microsoft YaHei UI"){
+        using(var font=new Font(family,size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
+        using(var brush=new SolidBrush(color))g.DrawString(text,font,brush,x,y,StringFormat.GenericTypographic);
+    }
+    sealed class Choice:CheckBox {
+        public Choice(string label,int top){
+            Text=label;Bounds=new Rectangle(24,top,360,46);Cursor=Cursors.Hand;AutoSize=false;
+            FlatStyle=FlatStyle.Flat;DoubleBuffered=true;BackColor=Color.White;
         }
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.ScaleTransform(Width/360f,Height/46f);
+            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            bool hover=Enabled&&ClientRectangle.Contains(PointToClient(MousePosition));
+            if(hover)Tile(g,Color.FromArgb(247,248,250),0,0,359,45,9);
+            Caption(g,Text,Enabled?Ink:Color.DimGray,4,13,14);
+            var fill=Enabled?(Checked?Ink:Color.FromArgb(207,209,214)):Color.FromArgb(203,206,211);
+            Tile(g,fill,321,13,35,20,10);g.FillEllipse(Brushes.White,Checked?339:324,16,14,14);
+            if(Focused&&ShowFocusCues)using(var path=Shape(1,1,357,43,9))using(var pen=new Pen(Blue,1.5f))g.DrawPath(pen,path);
+        }
+    }
+    sealed class Command:Button {
+        readonly bool primary;
+        public Command(string label,int left,int width,bool accent=false){
+            primary=accent;Text=label;Cursor=Cursors.Hand;FlatStyle=FlatStyle.Flat;DoubleBuffered=true;
+            BackColor=Color.Transparent;Bounds=new Rectangle(left,232,width,44);
+            FlatAppearance.MouseOverBackColor=FlatAppearance.MouseDownBackColor=Color.Transparent;
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;float s=Height/44f;
+            bool hover=Enabled&&ClientRectangle.Contains(PointToClient(MousePosition));
+            if(this.DialogResult==DialogResult.Cancel){
+                g.ScaleTransform(Width/32f,Height/32f);
+                if(hover||Focused)Tile(g,Color.FromArgb(207,255,255,255),1,1,30,30,15);
+                using(var pen=new Pen(Ink,1.5f)){g.DrawLine(pen,11,11,21,21);g.DrawLine(pen,11,21,21,11);}
+                return;
+            }
+            Tile(g,primary?(Enabled?(hover?Color.FromArgb(49,49,52):Ink):Color.Gray):Color.FromArgb(241,242,244),0,0,Width-1,Height-1,11*s);
+            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using(var font=new Font("Microsoft YaHei UI",14*s,FontStyle.Bold,GraphicsUnit.Pixel))
+            using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center})
+                g.DrawString(Text,font,primary?Brushes.White:Brushes.Black,new RectangleF(0,0,Width,Height),fmt);
+            if(primary)using(var pen=new Pen(Color.White,1.5f*s)){
+                var x=Width-23*s;var y=Height*.5f;
+                g.DrawLine(pen,x-13*s,y,x,y);g.DrawLines(pen,new[]{new PointF(x-5*s,y-5*s),new PointF(x,y),new PointF(x-5*s,y+5*s)});
+            }
+            if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-6,-6),primary?Color.White:Ink,primary?Ink:Color.White);
+        }
+    }
+    readonly Choice google=new Choice("下载 Antigravity CLI   ·   约 284 MB",111);
+    readonly Choice launch=new Choice("安装后启动 Qrow",158){Checked=true};
+    readonly Label status=new Label{Left=26,Top=206,Width=356,Height=23,ForeColor=Color.DimGray,BackColor=Color.Transparent};
+    readonly Command start=new Command("安装 Qrow",24,360,true);
+    readonly Command remove=new Command("卸载",24,94);
+    readonly Command cancel=new Command("关闭",362,32){DialogResult=DialogResult.Cancel,Bounds=new Rectangle(362,12,32,32),AccessibleName="关闭"};
+    readonly Bitmap logo;
+    bool active,componentAvailable;
+    [DllImport("user32.dll")]static extern bool ReleaseCapture();
+    [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr h,int m,IntPtr wp,IntPtr lp);
+    [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr h,int key,ref int value,int size);
+    [DllImport("dwmapi.dll")]static extern int DwmExtendFrameIntoClientArea(IntPtr h,ref Padding margins);
+    protected override void OnHandleCreated(EventArgs e){
+        base.OnHandleCreated(e);
+        int round=2;var edge=new Padding(1);
+        DwmSetWindowAttribute(Handle,33,ref round,4);
+        DwmExtendFrameIntoClientArea(Handle,ref edge);
+    }
+    protected override void OnMouseDown(MouseEventArgs e){
+        base.OnMouseDown(e);
+        if(e.Button==MouseButtons.Left&&e.Y<ClientSize.Height*0.35){
+            ReleaseCapture();SendMessage(Handle,0x00A1,new IntPtr(2),IntPtr.Zero);
+        }
+    }
+    protected override void OnPaintBackground(PaintEventArgs e){
+        var g=e.Graphics;var state=g.Save();
+        g.ScaleTransform(ClientSize.Width/408f,ClientSize.Height/300f);
+        g.SmoothingMode=SmoothingMode.AntiAlias;g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+        g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        g.FillRectangle(Brushes.White,0,0,408,300);
+        using(var haze=new LinearGradientBrush(new Rectangle(0,0,408,108),Color.FromArgb(243,244,247),Color.White,90f))
+            g.FillRectangle(haze,0,0,408,108);
+        // Fine contour lines fade into the white body of the window.
+        for(int i=0;i<58;i++){
+            float t=i/57f;
+            using(var pen=new Pen(Color.FromArgb((int)(12+42*Math.Sin(t*Math.PI)),64,69,82),.8f))
+                g.DrawBezier(pen,164+115*t,-6,255+8*t,119-35*t,315+50*t,-24+164*t,420,43+43*t);
+        }
+        using(var fade=new LinearGradientBrush(new Rectangle(0,0,408,108),Color.FromArgb(0,255,255,255),Color.White,90f))
+            g.FillRectangle(fade,0,0,408,108);
+        if(logo!=null){
+            for(int i=1;i<=7;i++)Tile(g,Color.FromArgb(4,45,50,63),28-i,32-i,56+2*i,56+2*i,15+i);
+            g.DrawImage(logo,new Rectangle(26,26,60,60));
+        }
+        Caption(g,"Qrow",Ink,100,22,29,true,"Segoe UI");
+        Caption(g,"AI 额度",Color.FromArgb(92,96,105),102,62,13);
+        using(var line=new Pen(Color.FromArgb(235,236,239)))g.DrawLine(line,28,157,380,157);
+        g.Restore(state);
+    }
+    protected override void Dispose(bool disposing){if(disposing)logo?.Dispose();base.Dispose(disposing);}
+    internal Setup(){
+        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Text="Qrow 安装";
+        using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("app.png"))
+        using(var image=Image.FromStream(stream))logo=new Bitmap(image);
+        SuspendLayout();DoubleBuffered=true;Font=new Font("Microsoft YaHei UI",10);
+        AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
+        StartPosition=FormStartPosition.CenterScreen;ClientSize=new Size(408,300);BackColor=Color.White;
+        MaximizeBox=false;FormBorderStyle=FormBorderStyle.None;
+        Controls.AddRange(new Control[]{google,launch,status,remove,cancel,start});
+        AcceptButton=start;CancelButton=cancel;cancel.Click+=(s,e)=>Close();
+        bool installed=File.Exists(Path.Combine(folder,"Qrow.exe"));
+        remove.Visible=installed;
+        if(installed){Text="Qrow 更新";start.Text="更新 Qrow";start.Bounds=new Rectangle(128,232,256,44);launch.Text="更新后启动 Qrow";}
+        var detection=new Detection();
+        componentAvailable=(detection.Agy!=null&&!detection.Bundled)||File.Exists(Path.Combine(folder,"providers","agy.exe"));
+        if(componentAvailable){google.Text="Antigravity CLI  ·  已安装";google.Checked=true;google.Enabled=false;}
         start.Click+=async(s,e)=>await Run(false);
-        remove.Click+=async(s,e)=>{if(MessageBox.Show("卸载应用和随附组件？保留当前用户的加密授权、显示偏好及第三方登录。可先在「我的 AI」中断开本机授权。","AI 额度",MessageBoxButtons.YesNo)==DialogResult.Yes)await Run(true);};
+        remove.Click+=async(s,e)=>{if(MessageBox.Show("卸载 Qrow 和随附组件？保留本机授权和偏好。","Qrow",MessageBoxButtons.YesNo)==DialogResult.Yes)await Run(true);};
         FormClosing+=(s,e)=>e.Cancel=active;
+        ResumeLayout(true);
     }
     static void ValidateFolder(string path){
         LocalData.Validate(path);
@@ -54,10 +164,10 @@ internal sealed class Setup:Form {
                 e.ExtractToFile(dest,true);
             }
         }
-        var path=Path.Combine(target,"AIQuota.exe");
+        var path=Path.Combine(target,"Qrow.exe");
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
         dynamic item=shell.CreateShortcut(shortcut);
-        item.TargetPath=path;item.WorkingDirectory=target;item.Description="AI 额度";item.Save();
+        item.TargetPath=path;item.WorkingDirectory=target;item.Description="Qrow · AI 额度";item.Save();
         Marshal.FinalReleaseComObject(item);Marshal.FinalReleaseComObject(shell);
     }
     sealed class DownloadClient:WebClient {
@@ -98,7 +208,7 @@ internal sealed class Setup:Form {
         if(File.Exists(shortcut)){
             dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
             dynamic item=shell.CreateShortcut(shortcut);
-            if(String.Equals(item.TargetPath,Path.Combine(target,"AIQuota.exe"),StringComparison.OrdinalIgnoreCase))File.Delete(shortcut);
+            if(String.Equals(item.TargetPath,Path.Combine(target,"Qrow.exe"),StringComparison.OrdinalIgnoreCase))File.Delete(shortcut);
             Marshal.FinalReleaseComObject(item);Marshal.FinalReleaseComObject(shell);
         }
         using(var zip=new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"),ZipArchiveMode.Read))
@@ -111,35 +221,37 @@ internal sealed class Setup:Form {
     async Task Run(bool deleting){
         if(active)return;
         if(System.Threading.Mutex.TryOpenExisting(@"Local\AIQuotaWin",out var gate)){
-            gate.Dispose();status.Text="请从托盘退出 AI 额度，再重试。";return;
+            gate.Dispose();status.Text="请从托盘退出 Qrow，再重试。";return;
         }
-        active=true;start.Enabled=remove.Enabled=google.Enabled=launch.Enabled=false;
+        active=true;start.Enabled=remove.Enabled=google.Enabled=launch.Enabled=cancel.Enabled=false;
         try{
             if(deleting){status.Text="正在卸载…";Uninstall(folder,link);MessageBox.Show("卸载完成。");}
             else{
-                if(google.Checked){
-                    status.Text="正在获取并校验 Google 官方组件，完成后安装…";
+                if(google.Checked&&!componentAvailable){
+                    status.Text="正在下载并校验 Antigravity CLI…";
                     var cached=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"providers","agy.exe");
-                    if(!File.Exists(cached))cached=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"AIQuota","providers","agy.exe");
+                    if(!File.Exists(cached))cached=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Qrow","providers","agy.exe");
                     await Task.Run(()=>Component(folder,File.Exists(cached)?cached:null));
                 }
+                status.Text="正在安装…";
                 Install(folder,link);
-                if(launch.Checked)Process.Start(Path.Combine(folder,"AIQuota.exe"));else MessageBox.Show("安装完成。可通过开始菜单打开 AI 额度。");
+                if(launch.Checked)Process.Start(Path.Combine(folder,"Qrow.exe"));else MessageBox.Show("安装完成。");
             }
             active=false;Close();
         }catch(Exception e){
-            status.Text="操作失败（"+e.GetType().Name+"），请检查网络、权限或取消可选组件后重试。";
-            active=false;start.Enabled=remove.Enabled=launch.Enabled=true;google.Checked=false;google.Enabled=!File.Exists(Path.Combine(folder,"providers","agy.exe"));
+            status.Text="操作失败（"+e.GetType().Name+"）";
+            active=false;start.Enabled=remove.Enabled=launch.Enabled=cancel.Enabled=true;google.Checked=componentAvailable;google.Enabled=!componentAvailable;
         }
     }
+    [DllImport("user32.dll",EntryPoint="SetProcessDpiAwarenessContext")] static extern bool HostDpi(IntPtr context);
     [STAThread] static int Main(string[] args){
-        LocalData.Sanitize();
+        HostDpi(new IntPtr(-4));LocalData.Sanitize();
         if(args.Contains("--self-test")){
             string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"install-check-"+Guid.NewGuid().ToString("N"));
-            string temp=Path.Combine(root,"应用 目录"),lnk=Path.Combine(root,"AI 额度.lnk");
+            string temp=Path.Combine(root,"应用 目录"),lnk=Path.Combine(root,"Qrow.lnk");
             try{
                 Install(temp,lnk);
-                if(!File.Exists(lnk)||!File.Exists(Path.Combine(temp,"AIQuota.exe")))return 2;
+                if(!File.Exists(lnk)||!File.Exists(Path.Combine(temp,"Qrow.exe")))return 2;
                 Install(temp,lnk);
                 string cmp=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"providers","agy.exe");
                 if(File.Exists(cmp))Component(temp,cmp,true);
@@ -151,7 +263,20 @@ internal sealed class Setup:Form {
             }catch(Exception e){File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"install-error.txt"),e.ToString());return 1;}
         }
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new Setup());return 0;
+#if SETUP_PREVIEW
+        using(var form=new Setup()){
+            form.ShowInTaskbar=false;form.StartPosition=FormStartPosition.Manual;
+            form.Location=new Point(-10000,-10000);form.Show();form.Update();
+            using(var image=new Bitmap(form.Width,form.Height)){
+                form.DrawToBitmap(image,new Rectangle(Point.Empty,form.Size));
+                using(var content=image.Clone(new Rectangle(form.PointToScreen(Point.Empty)-new Size(form.Location),form.ClientSize),image.PixelFormat))
+                    content.Save("build/setup-preview.png",System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+#else
+        Application.Run(new Setup());
+#endif
+        return 0;
     }
 }
 }

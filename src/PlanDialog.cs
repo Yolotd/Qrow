@@ -18,20 +18,21 @@ internal sealed class PlanDialog:Form {
     void Add(Control c,int x,int y,int width,int height){c.SetBounds(x,y,width,height);Controls.Add(c);}
     internal PlanDialog(int provider){
         routes=Readers.Routes.Where(r=>r.Id==provider).ToArray();
-        if(routes.Length!=2)throw new ArgumentException();
+        region.Enabled=routes.Length>1;
+        if(routes.Length!=(provider==7?1:2))throw new ArgumentException();
         Font=new Font("Microsoft YaHei UI",9.5f);
         AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
-        Text="AI 额度 · 本机授权";StartPosition=FormStartPosition.CenterParent;
+        Text="Qrow · 本机授权";StartPosition=FormStartPosition.CenterParent;
         BackColor=Color.FromArgb(245,249,254);ClientSize=new Size(410,298);
         FormBorderStyle=FormBorderStyle.FixedDialog;ShowInTaskbar=false;MaximizeBox=false;MinimizeBox=false;
-        Add(new Label{Text="选择订阅地区",Font=new Font(Font,FontStyle.Bold)},22,17,350,24);
+        Add(new Label{Text=provider==7?"查询 API 余额":"选择订阅地区",Font=new Font(Font,FontStyle.Bold)},22,17,350,24);
         region.AccessibleName="订阅地区";
         Add(region,22,45,366,29);
         Add(address,22,80,366,23);
-        Add(new Label{Text="套餐查询密钥",Font=new Font(Font,FontStyle.Bold)},22,112,366,24);
-        secret.AccessibleName="套餐查询密钥";
+        Add(new Label{Text=provider==7?"DeepSeek API 密钥":"套餐查询密钥",Font=new Font(Font,FontStyle.Bold)},22,112,366,24);
+        secret.AccessibleName=provider==7?"DeepSeek API 密钥":"套餐查询密钥";
         Add(secret,22,140,366,30);
-        Add(note,22,176,366,58);
+        Add(note,22,176,366,44);
         Add(forget,22,242,101,34);
         var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel,FlatStyle=FlatStyle.Flat};
         Add(cancel,196,242,82,34);Add(save,287,242,101,34);
@@ -47,7 +48,7 @@ internal sealed class PlanDialog:Form {
         secret.Clear();save.Enabled=false;
         address.Text="查询地址   "+new Uri(Selected.Url).Host;
         forget.Enabled=File.Exists(Path.Combine(LocalData.Folder,Selected.Variable+".dat"));
-        note.Text=(forget.Enabled?"已保存授权。更换时输入新密钥。":"请使用对应地区的官方密钥。")+"\n仅为当前用户加密保存，刷新时发给上方服务商。";
+        note.Text=(forget.Enabled?"已授权":"未授权")+"  ·  本机加密保存";
     }
 #if QUOTA_DIAGNOSTICS
     internal void CheckControls(){
@@ -55,6 +56,7 @@ internal sealed class PlanDialog:Form {
         var first=address.Text;
         secret.Text="synthetic-test-value";
         if(!save.Enabled)throw new Exception("Save state");
+        if(routes.Length==1){secret.Clear();return;}
         region.SelectedIndex=1;
         if(first==address.Text||secret.TextLength!=0||save.Enabled)throw new Exception("Region selection");
     }

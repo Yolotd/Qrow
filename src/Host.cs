@@ -43,21 +43,21 @@ static class Host {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         using(var gate=new Mutex(true,Check?@"Local\AIQuotaWin-Check":@"Local\AIQuotaWin",out var first)){
-            if(!first){if(!Check)MessageBox.Show("AI 额度已在运行，可点击任务栏图标查看。");return 0;}
+            if(!first){if(!Check)MessageBox.Show("Qrow 已在运行，可点击任务栏图标查看。");return 0;}
 #if QUOTA_DIAGNOSTICS
             File.WriteAllText(Report,"");
 #endif
             try{
                 if(string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))throw new Exception();
             }catch{
-                if(!Check&&MessageBox.Show("需要 Microsoft Edge WebView2 运行时。打开微软安装页面？","AI 额度",MessageBoxButtons.YesNo)==DialogResult.Yes)
+                if(!Check&&MessageBox.Show("需要 Microsoft Edge WebView2 运行时。打开微软安装页面？","Qrow",MessageBoxButtons.YesNo)==DialogResult.Yes)
                     Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/");
                 Log("WebView2 missing");return 2;
             }
             try{
                 using(var f=new Popup()){Application.Run(f);}
                 return Environment.ExitCode;
-            }catch(Exception e){Log(e.GetType().Name+" "+e.StackTrace);if(!Check)MessageBox.Show("启动失败，请确认已完整安装 AI 额度并安装 WebView2。");return 3;}
+            }catch(Exception e){Log(e.GetType().Name+" "+e.StackTrace);if(!Check)MessageBox.Show("启动失败，请确认已完整安装 Qrow并安装 WebView2。");return 3;}
         }
     }
 }
@@ -66,7 +66,34 @@ internal sealed class Strip:Form {
     internal readonly List<Bitmap> pics=new List<Bitmap>();
     internal List<Tuple<int,string>> shown=new List<Tuple<int,string>>();
     internal float scale=1;
-    internal int slot=74;
+    internal readonly List<Rectangle> slots=new List<Rectangle>();
+    internal int Hit(Point point){
+        int index=slots.FindIndex(box=>box.Contains(point));
+        return index<0?-1:shown[index].Item1;
+    }
+    // Keep the strip from stealing focus before MouseUp can switch providers.
+    protected override void WndProc(ref Message m){
+        if(m.Msg==0x21){m.Result=new IntPtr(3);return;}
+        base.WndProc(ref m);
+    }
+    internal int Fit(List<Tuple<int,string>> items,int available){
+        slots.Clear();shown.Clear();
+        int x=0,extra=(int)Math.Ceiling(40*scale);
+        using(var font=new Font("Segoe UI",14*scale,FontStyle.Bold,GraphicsUnit.Pixel)){
+            for(int i=0;i<items.Count;i++){
+                int size=Math.Max((int)Math.Ceiling(74*scale),TextRenderer.MeasureText(items[i].Item2,font,Size.Empty,TextFormatFlags.NoPadding).Width+(int)(29*scale));
+                if(i>=5||x+size+(i<items.Count-1?extra:0)>available){
+                    if(x+extra<=available){
+                        slots.Add(new Rectangle(x,0,extra,(int)(32*scale)));
+                        shown.Add(Tuple.Create(-1,"+"+(items.Count-i)));x+=extra;
+                    }
+                    break;
+                }
+                slots.Add(new Rectangle(x,0,size,(int)(32*scale)));shown.Add(items[i]);x+=size;
+            }
+        }
+        return x;
+    }
     internal bool night;
     protected override bool ShowWithoutActivation=>true;
     protected override CreateParams CreateParams {get{var c=base.CreateParams;c.ExStyle|=0x08000080;return c;}}
@@ -80,9 +107,13 @@ internal sealed class Strip:Form {
         var g=e.Graphics;g.InterpolationMode=InterpolationMode.HighQualityBicubic;
         using(var font=new Font("Segoe UI",14*scale,FontStyle.Bold,GraphicsUnit.Pixel)){
             int size=(int)(21*scale);
-            for(int i=0;i<Math.Min(shown.Count,Width/slot);i++){
-                int x=i*slot+3;
+            for(int i=0;i<shown.Count;i++){
+                int x=slots[i].X+3,slot=slots[i].Width;
                 var item=shown[i];
+                if(item.Item1<0){
+                    TextRenderer.DrawText(g,item.Item2,font,slots[i],night?Color.LightSkyBlue:Color.FromArgb(0,86,183),TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPadding);
+                    continue;
+                }
                 g.DrawImage(pics[item.Item1],x,(Height-size)/2,size,size);
                 TextRenderer.DrawText(g,item.Item2,font,new Rectangle(x+size+2,0,slot-size-3,Height),night?Color.White:Color.FromArgb(25,39,58),TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.NoPadding);
             }
@@ -118,16 +149,19 @@ internal sealed class Popup:Form {
     readonly Strip stripForm=new Strip();
     readonly Timer timer=new Timer{Interval=1500};
     readonly NotifyIcon tray=new NotifyIcon();
-    readonly Dictionary<string,string> chosen=new Dictionary<string,string>();
+    readonly HashSet<int> hidden=new HashSet<int>();
+    int width;
+    bool motion=true;
     readonly Stopwatch uptime=Stopwatch.StartNew();
-    long at,next,geometry,refreshAfter;
+    long at,next,geometry,refreshAfter,started;
+    readonly HashSet<int> missing=new HashSet<int>();
     bool ready,busy,used,dark,visibleStrip=true,placing,closing,authorizing;
     int interval=5,desired=315;
     Rectangle gap;
     Provider[] items=new Provider[0];
     float ScaleFactor=>Math.Max(1,Host.GetDpiForWindow(Handle)/96f);
     internal Popup(){
-        Text="AI 额度";ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
+        Text="Qrow · AI 额度";ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
         AutoScaleMode=AutoScaleMode.None;TopMost=!Host.Check;BackColor=Color.FromArgb(240,246,253);
         Bounds=new Rectangle(-9000,-9000,410,315);Opacity=0;
         if(!Host.Check){
@@ -140,37 +174,29 @@ internal sealed class Popup:Form {
                     if(new FileInfo(legacy).Length<=4096)lines=File.ReadAllLines(legacy);
                 }
                 foreach(var line in lines)Option(line,false);
-            }catch{tray.Text="AI 额度 · 未能读取本机偏好";}
+            }catch{tray.Text="Qrow · 未能读取本机偏好";}
         }
         web.Dock=DockStyle.Fill;web.DefaultBackgroundColor=BackColor;Controls.Add(web);
         Shown+=Start;
         Deactivate+=(s,e)=>{if(!Host.Check&&ready&&Visible&&!closing&&!authorizing)Collapse();};
-        stripForm.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Left)Toggle();};
+        stripForm.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Left)OpenPanel(stripForm.Hit(e.Location));};
         tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Toggle();};
         var menu=new ContextMenuStrip();
         menu.Items.Add("显示额度",null,(s,e)=>OpenPanel());
         menu.Items.Add("刷新额度",null,(s,e)=>RefreshData());
         menu.Items.Add("退出",null,(s,e)=>Close());
         tray.ContextMenuStrip=menu;stripForm.ContextMenuStrip=menu;
-        using(var img=new Bitmap(32,32)){
-            using(var g=Graphics.FromImage(img)){
-                g.Clear(Color.Transparent);
-                g.FillRectangle(Brushes.DeepSkyBlue,2,14,7,16);
-                g.FillRectangle(Brushes.DodgerBlue,12,2,7,28);
-                g.FillRectangle(Brushes.CornflowerBlue,22,8,7,22);
-            }
-            IntPtr h=img.GetHicon();using(var icon=Icon.FromHandle(h)){tray.Icon=(Icon)icon.Clone();}Host.DestroyIcon(h);
-        }
-        Icon=tray.Icon;tray.Text="AI 额度";tray.Visible=!Host.Check;
+        tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Icon=tray.Icon;tray.Text="Qrow · AI 额度";tray.Visible=!Host.Check;
         timer.Tick+=(s,e)=>{
-            if(Readers.Now>=next&&!busy)RefreshData();
+            CheckRefresh(false);
             if(Host.Check&&uptime.Elapsed.TotalSeconds>135){Fail("timeout");return;}
             LayoutStrip();
         };
     }
     void Fail(string text){
         Host.Log(text);Environment.ExitCode=4;
-        if(!Host.Check)MessageBox.Show("额度面板启动失败，请检查 WebView2 运行时。","AI 额度");
+        if(!Host.Check)MessageBox.Show("额度面板启动失败，请检查 WebView2 运行时。","Qrow");
         Close();
     }
     async void Start(object sender,EventArgs args){
@@ -228,13 +254,21 @@ internal sealed class Popup:Form {
             case "used":used=a[1]=="1";break;
             case "dark":dark=a[1]=="1";break;
             case "strip":visibleStrip=a[1]=="1";break;
-            case "interval":if(a[1]=="5"||a[1]=="10"||a[1]=="15"){interval=int.Parse(a[1]);next=Readers.Now+60*interval;}break;
-            case "pin":if(a.Length==3&&int.TryParse(a[1],out int id)&&id>=0&&id<=10&&a[2].Length<70)chosen[a[1]]=a[2];break;
+            case "interval":if(a[1]=="1"||a[1]=="5"||a[1]=="10"||a[1]=="15"){interval=int.Parse(a[1]);next=RefreshPolicy.Next(started,interval,items);}break;
+            case "width":
+                if(int.TryParse(a[1],out int w)&&(w==0||w==260||w==336||w==410)){width=w;if(ready&&!Host.Check)Place();}
+                break;
+            case "motion":motion=a[1]=="1";break;
+            case "visible":
+                if(a.Length==3&&int.TryParse(a[1],out int id)&&id>=0&&id<=10){
+                    if(a[2]=="1")hidden.Remove(id);else if(a[2]=="0")hidden.Add(id);
+                }
+                break;
             default:return;
         }
         if(save&&!Host.Check)try{
-            LocalData.Save(LocalData.Folder,String.Join("\n",new[]{"used:"+(used?1:0),"dark:"+(dark?1:0),"strip:"+(visibleStrip?1:0),"interval:"+interval}.Concat(chosen.Select(x=>"pin:"+x.Key+":"+x.Value))));
-        }catch{tray.Text="AI 额度 · 本次偏好未保存";}
+            LocalData.Save(LocalData.Folder,String.Join("\n",new[]{"used:"+(used?1:0),"dark:"+(dark?1:0),"strip:"+(visibleStrip?1:0),"interval:"+interval,"width:"+width,"motion:"+(motion?1:0)}.Concat(hidden.Select(id=>"visible:"+id+":0"))));
+        }catch{tray.Text="Qrow · 本次偏好未保存";}
     }
     void MessageFromPage(string msg){
         if(closing||msg==null||msg.Length>160)return;
@@ -247,7 +281,7 @@ internal sealed class Popup:Form {
             case "refresh":RefreshData();break;
             case "quit":Close();break;
             default:
-                if(msg.StartsWith("authorize:")&&int.TryParse(msg.Substring(10),out int provider)&&provider>=8&&provider<=10){
+                if(msg.StartsWith("authorize:")&&int.TryParse(msg.Substring(10),out int provider)&&provider>=7&&provider<=10){
                     if(!Host.Check&&!authorizing)BeginInvoke(new Action(()=>Authorize(provider)));
                 }else if(msg.StartsWith("region:")&&int.TryParse(msg.Substring(7),out int region)&&region>=0&&region<Readers.Routes.Length){
                     if(!Host.Check)try{Process.Start(Readers.Routes[region].Console);}catch{}
@@ -269,7 +303,7 @@ internal sealed class Popup:Form {
             }
             // Ignore any pending result from credentials that were just replaced.
             generation++;busy=false;refreshAfter=0;
-            items[id].rows.Clear();items[id].regions.Clear();items[id].note="正在检查本机授权…";
+            items[id].balances.Clear();items[id].rows.Clear();items[id].regions.Clear();items[id].note="正在检查本机授权…";
             Sync();LayoutStrip();
         }finally{authorizing=false;}
         RefreshData();
@@ -277,40 +311,52 @@ internal sealed class Popup:Form {
     int generation;
     void ResizeCheck(){ClientSize=new Size((int)Math.Ceiling(410*ScaleFactor),(int)Math.Ceiling(desired*ScaleFactor));}
     void Send(object data){if(ready&&!closing)web.CoreWebView2.PostWebMessageAsJson(Readers.Json(data));}
-    void Sync(){Send(new{items,busy,time=at,used,dark,chosen,interval,strip=visibleStrip});}
+    void Sync(){Send(new{items,busy,time=at,used,dark,width,motion,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed=missing.Any(id=>!hidden.Contains(id))});}
+    void CheckRefresh(bool opening){
+        if(busy||closing||authorizing)return;
+        var now=Readers.Now;
+        if(now<started)refreshAfter=0;
+        if(now>=refreshAfter&&RefreshPolicy.Due(now,started,next,opening))RefreshData();
+    }
     async void RefreshData(){
         if(busy||closing||authorizing)return;
         var round=generation;
         if(Readers.Now<refreshAfter){Send(new{kind="cooldown",seconds=refreshAfter-Readers.Now});return;}
-        busy=true;refreshAfter=Readers.Now+12;
-        Send(new{kind="busy"});
+        busy=true;started=Readers.Now;refreshAfter=started+12;
+        var previous=items;
+        foreach(var p in previous)p.pending=true;
+        Sync();LayoutStrip();
         try{
-            var progress=at==0?new Progress<Provider[]>(partial=>{
-                if(closing||round!=generation||!busy||at!=0)return;
+            var progress=new Progress<Provider[]>(partial=>{
+                if(closing||round!=generation||!busy)return;
                 if(items.Length==0)Host.Log("firstProviderMs="+uptime.ElapsedMilliseconds);
+                foreach(var p in previous)if(partial[p.id].pending)partial[p.id]=p;
                 items=partial;Sync();LayoutStrip();
-            }):null;
+            });
             var result=await Task.Run(()=>Readers.Collect(progress));
             if(closing||round!=generation)return;
+            foreach(var p in previous)if(p.HasValue())missing.Add(p.id);
+            foreach(var p in result)if(p.HasValue())missing.Remove(p.id);
             items=result;at=Readers.Now;
-        }catch(Exception e){if(round!=generation)return;Host.Log("Collect "+e.GetType().Name);items=new Provider[0];}
-        finally{if(round==generation){busy=false;next=Readers.Now+interval*60;}}
+        }catch(Exception e){if(round!=generation)return;Host.Log("Collect "+e.GetType().Name);items=new Provider[0];at=0;}
+        finally{if(round==generation){busy=false;next=RefreshPolicy.Next(started,interval,items);}}
         if(!closing){Sync();LayoutStrip();TryTest();}
     }
     void Toggle(){if(Visible&&Opacity>0)Collapse();else OpenPanel();}
     void Collapse(){Hide();Send(new{kind="hide"});}
-    void OpenPanel(){
+    void OpenPanel(int id=-1){
         if(!ready)return;
-        Place();Show();Opacity=1;Activate();Host.SetForegroundWindow(Handle);Send(new{kind="open"});
+        CheckRefresh(true);
+        Place();Show();Opacity=1;Activate();Host.SetForegroundWindow(Handle);Send(new{kind="open",id});
     }
     void Place(){
         var area=Screen.PrimaryScreen.WorkingArea;float s=ScaleFactor;
-        var w=(int)Math.Ceiling(Math.Min(410*s,area.Width-12));
+        var w=(int)Math.Ceiling(Math.Min((width==0?410:width)*s,area.Width-12));
         var h=(int)Math.Min(Math.Ceiling(desired*s),area.Height-22);
         int left=gap.Width>0?gap.Left-(int)(70*s):area.Left+(int)(12*s);
         var rect=new Rectangle(Math.Max(area.Left+6,Math.Min(left,area.Right-w-6)),area.Bottom-h-(int)(10*s),w,h);
         if(Bounds!=rect){
-            Bounds=rect;int radius=(int)(28*s);
+            Bounds=rect;int radius=(int)(42*s);
             Host.SetWindowRgn(Handle,Host.CreateRoundRectRgn(0,0,w+1,h+1,radius,radius),true);
         }
     }
@@ -331,17 +377,22 @@ internal sealed class Popup:Form {
             }
             var list=new List<Tuple<int,string>>();
             foreach(var p in items){
-                chosen.TryGetValue(p.id.ToString(),out var key);
-                var b=p.Primary(key);
+                if(hidden.Contains(p.id))continue;
+                if(p.pending&&p.HasValue()){list.Add(Tuple.Create(p.id,"—"));continue;}
+                if(p.balances.Count>0){
+                    var amount=String.Join(" / ",p.balances.Select(bal=>(bal.currency=="CNY"?"¥":"$")+bal.amount));
+                    list.Add(Tuple.Create(p.id,amount));continue;
+                }
+                var b=p.Primary();
                 if(b==null)continue;
                 string value=b.reset<=Readers.Now?"—":Math.Round(used?100-b.left:b.left,MidpointRounding.AwayFromZero)+"%";
                 list.Add(Tuple.Create(p.id,value));
             }
-            stripForm.shown=list;stripForm.scale=scale;stripForm.slot=(int)Math.Ceiling(74*scale);
-            int count=Math.Min(list.Count,Math.Min(5,gap.Width/stripForm.slot));
-            if(count==0||Host.Check){stripForm.Hide();return;}
+            stripForm.scale=scale;
+            int stripWidth=stripForm.Fit(list,gap.Width);
+            if(stripWidth==0||Host.Check){stripForm.Hide();return;}
             stripForm.night=(int?)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme",1)==0;
-            stripForm.Bounds=new Rectangle(gap.Left,gap.Top+(gap.Height-(int)(32*scale))/2,count*stripForm.slot,(int)(32*scale));
+            stripForm.Bounds=new Rectangle(gap.Left,gap.Top+(gap.Height-(int)(32*scale))/2,stripWidth,(int)(32*scale));
             stripForm.Invalidate();if(!stripForm.Visible)stripForm.Show();
         }catch{if(!closing)stripForm.Hide();}finally{placing=false;}
     }
@@ -353,24 +404,26 @@ internal sealed class Popup:Form {
             Host.Log("dataMs="+uptime.ElapsedMilliseconds);
             Host.Log("connected ids="+String.Join(",",items.Where(p=>p.rows.Count>0).Select(p=>p.id)));
             if(!items[1].rows.Any())Host.Log("Antigravity "+items[1].note);
-            foreach(var id in new[]{8,9,10})using(var dialog=new PlanDialog(id))dialog.CheckControls();
+            foreach(var id in new[]{7,8,9,10})using(var dialog=new PlanDialog(id))dialog.CheckControls();
             Host.Log("Native authorization controls PASS");
             await Task.Delay(1300);
             var core=web.CoreWebView2;
             string stats=await core.ExecuteScriptAsync("JSON.stringify([document.querySelectorAll('.rail').length,document.querySelector('.quota-shell').hasAttribute('data-glass-ready'),document.body.scrollWidth<=innerWidth])");
-            int expected=items.Count(p=>p.rows.Any(r=>r.reset==null||r.reset>Readers.Now));
+            int expected=items.Count(p=>p.Primary()!=null&&(p.Primary().reset==null||p.Primary().reset>Readers.Now));
             Host.Log("render="+stats+" expected="+expected+" gap="+gap.Width);
             if(stats!="\"["+expected+",true,true]\"")throw new Exception("Render failed");
             using(var f=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"live.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
             if(items[1].rows.Count>0){
-                if(items[1].rows.Any(r=>r.period=="5 小时")&&await core.ExecuteScriptAsync("document.querySelector('[data-act=\"windows:1\"] .tail').textContent.includes('5 小时')")!="true")throw new Exception("Default period mismatch");
+                if(items[1].rows.Any(r=>r.period=="5 小时")&&await core.ExecuteScriptAsync("document.querySelector('[data-act=\"windows:1\"] .period').textContent.includes('5 小时')")!="true")throw new Exception("Default period mismatch");
                 await core.ExecuteScriptAsync("document.querySelector('[data-act=\"windows:1\"]').click()");
                 await Task.Delay(600);
-                if(await core.ExecuteScriptAsync("document.querySelectorAll('.subrow').length")!=items[1].rows.Count.ToString())throw new Exception("Window count failed");
+                if(await core.ExecuteScriptAsync("document.querySelectorAll('.periodrow').length")!=items[1].rows.Count.ToString())throw new Exception("Window count failed");
                 using(var f=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"detail.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
-                await core.ExecuteScriptAsync("document.querySelector('.subrow:last-child').click()");
+                await core.ExecuteScriptAsync("document.querySelector('.periodrow:last-child').click()");
                 await Task.Delay(250);
-                if(!chosen.ContainsKey("1"))throw new Exception("Pin failed");
+                if(await core.ExecuteScriptAsync("document.querySelectorAll('button.periodrow').length")!="0")throw new Exception("Editable period");
+                await core.ExecuteScriptAsync("document.querySelector('[data-act=home]').click()");
+                await Task.Delay(250);
             }
             await core.ExecuteScriptAsync("document.querySelector('[data-act=all]').click()");
             await Task.Delay(350);
@@ -384,9 +437,10 @@ internal sealed class Popup:Form {
             await Task.Delay(2900);
             Host.Log("warm frames + median/p95/max ms="+await core.ExecuteScriptAsync("(()=>{const a=deltas.slice().sort((x,y)=>x-y);return [a.length,a[Math.floor(a.length*.5)],a[Math.floor(a.length*.95)],a.at(-1)]})()"));
             var last=at;
+            Collapse();
             next=Readers.Now;
             for(int wait=0;wait<295&&at==last;wait++)await Task.Delay(200);
-            if(at<=last||busy)throw new Exception("Scheduled refresh failed");
+            if(at<=last||busy||Visible||items.Any(p=>p.pending))throw new Exception("Scheduled refresh failed");
             Host.Log("timer refresh PASS; native PASS; connected ids="+String.Join(",",items.Where(p=>p.rows.Count>0).Select(p=>p.id)));
         }catch(Exception e){Host.Log("FAIL "+e.Message);Environment.ExitCode=5;}
         Close();

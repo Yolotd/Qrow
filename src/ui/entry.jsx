@@ -1,63 +1,286 @@
-import React,{useState} from 'react'
+import {useState,useEffect,useRef,useLayoutEffect} from 'react'
 import {createRoot} from 'react-dom/client'
-import {flushSync} from 'react-dom'
 import {GlassCard} from './vendor/glass-card'
 import {GlassTabs} from './vendor/glass-tabs'
-import {GlassPopover,GlassPopoverTrigger,GlassPopoverContent,GlassPopoverTitle} from './vendor/glass-popover'
-const panel=document.getElementById('panel'), main=createRoot(panel)
-// Let the first WebGL frame settle before starting the one-shot edge animation.
-let stamp=0
-function queueEdge(){
- const ticket=++stamp
- panel.classList.remove('edge-ready')
- if(panel.hidden)return
- const started=performance.now()
- const step=()=>{
-  if(ticket!==stamp||panel.hidden)return
-  if(!panel.querySelector('.quota-shell[data-glass-ready]')&&performance.now()-started<2000){requestAnimationFrame(step);return}
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{
-   if(ticket===stamp&&!panel.hidden)panel.classList.add('edge-ready')
-  }))
+import {GlassLayer} from './vendor/glass-layer'
+import {Popover,PopoverTrigger,PopoverContent,PopoverTitle} from '@ui-sdk/react/popover'
+
+import {host,send,regions,shortNames,connected,money,primary,stamp,amount,timing,defaults,payload} from './live'
+
+const paths={
+ back:'M14.5 5 7.5 12l7 7',next:'m9 5 7 7-7 7',down:'m5 9 7 7 7-7',
+ refresh:'M20 10a8 8 0 1 0-.8 6M20 4v6h-6',
+ moon:'M20.3 14.1A8.5 8.5 0 0 1 9.9 3.7a8.5 8.5 0 1 0 10.4 10.4Z',
+ sun:'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
+ gear:'m9.3 4 .6-2h4.2l.6 2 2.2 1.3 2.1-.5 2.1 3.6-1.5 1.6v3.6l1.5 1.9-2.1 3.6-2.1-.5-2.2 1.3-.6 2H10l-.7-2-2.2-1.3-2.1.5-2.1-3.6 1.5-1.9V10L3 8.4l2.1-3.6 2.1.5Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+ clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
+ check:'m5 12 4 4 10-10',exit:'M12 3v9M6.5 5.5a8.5 8.5 0 1 0 11 0',
+ info:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v5M12 8h.01',
+ more:'M5 12h.1M12 12h.1M19 12h.1',close:'M6 6l12 12M6 18 18 6',
+ warn:'M12 3 1.8 20h20.4ZM12 9v4m0 3h.1'
+}
+const Icon=({n})=><svg className={'glyph '+n} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={n==='more'?3.5:1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[n]}/></svg>
+const modes=[{value:'left',label:'剩余'},{value:'used',label:'已用'}]
+const Logo=({id})=><img className={'logo '+([3,4,6].includes(id)?'mono':'')} src={logos[id]} alt=""/>
+const Mark=()=> <img className="appIcon" alt="" src={logos[11]}/>
+const buttonOptics={borderAlpha:.18,outlineAlpha:0,shadow:.08,light:.18,dispersion:0}
+function ButtonGlass(){
+ return <span className="pressGlass" data-glass-host="" aria-hidden="true"><GlassLayer material="tinted" trigger="button" pull={false} optics={buttonOptics}/></span>
+}
+function Action({children,className='',...props}){
+ return <button className={'action '+className} {...props}>{!props.disabled&&<ButtonGlass/>}{children}</button>
+}
+const Choices=({label,options,value,change,cl=''})=><GlassTabs aria-label={label} size="sm" className={'controls '+cl} value={String(value)} onValueChange={v=>change(Number(v))} options={options.map((label,i)=>({value:String(i),label}))}/>
+const Tool=({icon,name,act,cl='',action})=><Action data-act={action} className={'tool '+cl} aria-label={name} title={name} onClick={act}><Icon n={icon}/></Action>
+
+const glass={tint:.35,blur:19,optics:{saturation:1.13,dark:{tintColor:'#101b34',tint:.54}}}
+const widthValues=[0,410,336,260]
+const nowSeconds=()=>Math.floor(Date.now()/1000)
+function Rail({r,used,now}){
+ const value=amount(r,used,now)
+ return value===null?null:<span className={'rail'+(r.left<=20?' low':'')} aria-hidden="true"><i style={{'--p':value/100}}/></span>
+}
+function Value({r,used,now}){
+ const value=amount(r,used,now)
+ return <strong className={'value'+(value!=null&&r.left<=20?' low':'')}>{value==null?'—':<>{value}<em>%</em></>}</strong>
+}
+function Balances({p}){
+ return <span className="balances">{p.balances.map(b=><strong className="balance" key={b.currency}>{money(b)}</strong>)}</span>
+}
+function Summary({p,used,now,view}){
+ const r=primary(p)
+ const extra=r&&p.rows.find(b=>b.group===r.group&&b.period!==r.period)
+ const secondary=extra&&amount(extra,used,now)
+ const subtitle=r?(r.group!==p.name?r.group:''):'API 余额'
+ return <button className={'summary item'+(!r?' monetary':'')} data-act={'windows:'+p.id} onClick={view} title={'查看 '+p.name+' 的'+(r?'全部额度':'余额')}>
+  <span className="label"><Logo id={p.id}/><b>{p.name}</b><small>{p.plan||subtitle}</small></span>
+  {r?<span className="primary"><span className="period">{r.period}</span><Value {...{r,used,now}}/></span>:<Balances p={p}/>}<Icon n="next"/>
+  {r&&<>
+   <Rail {...{r,used,now}}/>
+   <span className="meta"><Icon n="clock"/><span className="reset">{timing(r.reset,now)}</span>
+    {extra&&<span className={'secondary'+(extra.left<=20?' low':'')}>{extra.period} <b>{secondary==null?'—':secondary+'%'}</b></span>}
+   </span>
+  </>}
+ </button>
+}
+function PlatformNav({p,visible,used,now,motion,turn,back,menu,setMenu}){
+ const [width,setWidth]=useState(innerWidth)
+ const [listHeight,setListHeight]=useState(335)
+ const nav=useRef(null)
+ const tabCount=width>=380?5:width>=316?4:3
+ const top=visible.slice(0,tabCount)
+ if(!top.includes(p))top.splice(Math.max(0,top.length-1),1,p)
+ function measureMenu(){
+  const trigger=nav.current?.querySelector('.moreBtn')
+  if(!trigger)return setMenu(false)
+  setListHeight(Math.max(37,Math.floor(trigger.getBoundingClientRect().top-12-10-52)))
  }
- requestAnimationFrame(step)
+ useLayoutEffect(()=>{
+  const resize=()=>{setWidth(innerWidth);if(menu)measureMenu()}
+  window.addEventListener('resize',resize)
+  if(menu)measureMenu()
+  return()=>window.removeEventListener('resize',resize)
+ },[menu,tabCount,visible.length])
+ return <nav ref={nav} aria-label="切换平台">
+  <Tool icon="back" name="返回总览" action="home" act={back}/>
+  <GlassTabs aria-label="平台" className="platformTabs" size="sm" value={String(p.id)} onValueChange={v=>turn(Number(v))}
+   options={top.map(q=>({value:String(q.id),'aria-label':q.name,label:<span className="provider" title={q.name}>
+    <Logo id={q.id}/><span className="tabName" data-name={shortNames[q.id]}/>
+    {primary(q)?<Rail r={primary(q)} {...{used,now}}/>:<span className="balanceSpacer"/>}
+   </span>}))}/>
+  {visible.length>tabCount&&<Popover open={menu} onOpenChange={v=>{if(v)measureMenu();setMenu(v)}}>
+   <PopoverTrigger className="tool moreBtn action" aria-label="更多平台"><ButtonGlass/><Icon n="more"/></PopoverTrigger>
+   <PopoverContent side="top" align="end" sideOffset={12} collisionPadding={8} style={{'--list-height':listHeight+'px'}} className={'platformPopup'+(motion?'':' still')}>
+    <PopoverTitle>全部平台<span>{used?'已用':'剩余'}</span></PopoverTitle>
+    <div className="pop scroll">{visible.map(q=>{
+     const quota=primary(q),value=quota&&amount(quota,used,now)
+     return <Action key={q.id} onClick={()=>turn(q.id)}><Logo id={q.id}/>{q.name}
+      {quota?<><span>{quota.period}</span><b>{value==null?'—':value+'%'}</b></>:<Balances p={q}/>}
+     </Action>
+    })}</div>
+   </PopoverContent>
+  </Popover>}
+ </nav>
 }
-new MutationObserver(queueEdge).observe(panel,{attributes:true,attributeFilter:['hidden']})
-queueEdge()
-const tabs=[{value:'0',label:'剩余'},{value:'1',label:'已用'}]
-const slot=__html=>({__html})
-const optics={borderColor:'#ffffff',borderAlpha:.51,borderWidth:.95,refraction:.52,bendDepth:.48,saturation:1.08,light:.085,shadow:0,dispersion:.015,dark:{borderAlpha:.24,tintColor:'#111b2a',tint:.82}}
-function Window({left,right,body,foot,used,onMode,showMode}){
- return <GlassCard className="quota-shell rounded-[14px]" tint={.82} blur={13} optics={optics}>
-   <header className="top">
-    <div className="through" dangerouslySetInnerHTML={slot(left)}/>
-    {showMode&&<GlassTabs aria-label="显示额度" size="sm" className="quota-mode" options={tabs} value={String(Number(used))} onValueChange={v=>onMode(v==='1')}/>}
-    <div className="through" dangerouslySetInnerHTML={slot(right)}/>
-   </header>
-   <div className="content" dangerouslySetInnerHTML={slot(body)}/>
-   <footer className="bottom" dangerouslySetInnerHTML={slot(foot)}/>
- </GlassCard>
+function Connect({p,refresh}){
+ const routes=regions[p.id]
+ return <div className="connection">
+  <div className="line"><b>{p.via}</b><small>{connected(p)?'已连接':p.detected?'已识别':'未识别'}</small></div>
+  {p.note&&<p>{p.note}</p>}
+  {p.regions?.map(r=><p key={r.label}>{r.label} · {r.connected?'已连接':r.note||'未连接'}</p>)}
+  {routes?<><div className="portals">
+   {routes.map(([id,label])=><Action key={id} data-act={'region:'+id} onClick={()=>send('region:'+id)}>{label} ↗</Action>)}
+   <Action className="accent" data-act={'authorize:'+p.id} onClick={()=>send('authorize:'+p.id)}>本机授权</Action>
+  </div></>:
+  p.action&&<Action className="accent" data-act={'link:'+p.id} onClick={()=>send('link:'+p.id)}>官方安装指引 ↗</Action>}
+  <Action data-act="refresh" onClick={refresh}>重新检测</Action>
+ </div>
 }
-function Overflow({items,onOpen,onPick}){
- const [opened,setOpen]=useState(false)
- function pick(id){setOpen(false);onPick(id)}
- return <GlassPopover tempo="quick" open={opened} onOpenChange={next=>{setOpen(next);if(next)onOpen()}}>
-  <GlassPopoverTrigger className="more" aria-label={'其他 '+items.length+' 个 AI'}>{'+'+items.length}</GlassPopoverTrigger>
-  <GlassPopoverContent over="edge" side="top" sideOffset={10} align="center" className="quicklist">
-   <GlassPopoverTitle>其他 AI</GlassPopoverTitle>
-   <div className="options">{items.map(item=><button key={item.id} onClick={()=>pick(item.id)}>
-     <img src={item.img} className={item.mono?'mono':''} alt=""/>{item.name}<b>{item.text}</b>
-   </button>)}</div>
-   <button className="manage" onClick={()=>pick(-1)}>管理全部 AI</button>
-  </GlassPopoverContent>
- </GlassPopover>
+function Details({p,visible,used,now,tabs,reload,status,go,turn,menu,setMenu,motion}){
+ return <>
+  <div className="detailActions" role="group" aria-label="详情操作">
+   <Action data-act="settings" onClick={()=>go('settings')}><Icon n="gear"/>设置</Action>
+   <Action onClick={()=>go('about')}><Icon n="info"/>关于</Action>
+   <Tool icon="exit" name="退出程序" act={()=>send('quit')}/>{reload}
+  </div>
+  <div className="scroll content" key={p.id}>
+   <div className="natural data">
+    <section className="intro"><div><h2>{p.name}</h2><small>{[p.plan,status].filter(Boolean).join(' · ')}</small></div>{p.rows.length>0&&tabs}</section>
+    {p.note&&<p className="note">{p.note}</p>}
+    {p.balances.map(b=><div className="line funds" key={b.currency}><span>{b.currency==='CNY'?'人民币余额':'美元余额'}</span><strong className="balance">{money(b)}</strong></div>)}
+    {[...new Set(p.rows.map(r=>r.group))].map(group=><section key={group} className="block group">
+     {group&&group!==p.name&&group!==p.plan&&<h3>{group}</h3>}
+     {p.rows.filter(r=>r.group===group).map((r,i)=><div className="periodrow" key={r.key||i}>
+      <span className="heading">{r.period}额度<Value {...{r,used,now}}/></span>
+      <Rail {...{r,used,now}}/>
+      <span className="meta"><Icon n="clock"/>{timing(r.reset,now)}</span>
+     </div>)}
+    </section>)}
+   </div>
+  </div>
+  <PlatformNav {...{p,visible,used,now,motion,turn,menu,setMenu}} back={()=>go('home')}/>
+ </>
 }
-let moreRoot
-window.quotaUI={
- render(props){
-  flushSync(()=>main.render(<Window {...props}/>))
- },
- overflow(props){
-  if(!moreRoot)moreRoot=createRoot(document.querySelector('#overflow'))
-  flushSync(()=>moreRoot.render(<Overflow {...props}/>))
+
+function Switch({on}){return <span aria-hidden="true" className={'switch'+(on?' on':'')}/>}
+function App(){
+ const [data,setData]=useState(defaults)
+ const [page,setPage]=useState('home')
+ const [active,setActive]=useState(0)
+ const [menu,setMenu]=useState(false)
+ const [open,setOpen]=useState(true)
+ const [now,setNow]=useState(nowSeconds)
+ const [cooldown,setCooldown]=useState('')
+ const cooldownTimer=useRef(null)
+ const lastHeight=useRef(0)
+ const {items,busy,time,used,dark,interval,strip,width,motion,hidden}=data
+ const visible=items.filter(q=>connected(q)&&!hidden.includes(q.id))
+ const p=items.find(q=>q.id===active)
+ const go=value=>{setMenu(false);setPage(value)}
+ const turn=id=>{setActive(id);go('detail')}
+ const back=()=>{if(page==='home')send('hide');else go(page==='info'?'all':'home')}
+ const status=cooldown||(busy?'正在刷新…':data.failed?'部分读取失败':time?(items.some(connected)?stamp(time)+' 更新':'未读到额度'):'暂未更新')
+ function pref(key,value){
+  setData(old=>({...old,[key]:value}))
+  send(key+':'+Number(value))
  }
+ function toggle(id){
+  const show=hidden.includes(id)
+  setData(old=>({...old,hidden:show?old.hidden.filter(v=>v!==id):[...old.hidden,id]}))
+  send('visible:'+id+':'+Number(show))
+ }
+ const refresh=()=>{if(!busy)send('refresh')}
+ useLayoutEffect(()=>{
+  function receive(m){
+   if(m.kind==='open'){
+    setNow(nowSeconds())
+    if(Number.isInteger(m.id)&&m.id>=0)turn(m.id)
+    else go('home')
+    setOpen(true)
+   }else if(m.kind==='hide'){
+    setMenu(false);setOpen(false)
+   }else if(m.kind==='busy'){
+    setData(old=>({...old,busy:true}))
+   }else if(m.kind==='cooldown'){
+    clearTimeout(cooldownTimer.current)
+    setCooldown(m.seconds+' 秒后可刷新')
+    cooldownTimer.current=setTimeout(()=>setCooldown(''),1600)
+   }else if(Array.isArray(m.items)){
+    setData(payload(m));setNow(nowSeconds());setCooldown('')
+   }
+  }
+  window.receive=receive
+  host?.addEventListener('message',e=>receive(e.data))
+  send('ready')
+  return()=>clearTimeout(cooldownTimer.current)
+ },[])
+ useEffect(()=>{
+  if(!open)return
+  const timer=setInterval(()=>setNow(nowSeconds()),15000)
+  return()=>clearInterval(timer)
+ },[open])
+ useLayoutEffect(()=>{document.documentElement.classList.toggle('dark',dark)},[dark])
+ useLayoutEffect(()=>{
+  if(page==='detail'&&(!p||!visible.includes(p)))go(p?'info':'home')
+  if(!p&&page==='info')go('all')
+ },[page,p,hidden])
+ useEffect(()=>{
+  const key=e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!e.repeat&&!menu)back()}
+  window.addEventListener('keydown',key,true)
+  return()=>window.removeEventListener('keydown',key,true)
+ })
+ useLayoutEffect(()=>{
+  if(!open)return
+  const shell=document.querySelector('.quota-shell')
+  const natural=shell.querySelector('.natural')
+  const measure=()=>{
+   if(!shell.isConnected)return
+   // Measure unbounded content, never a scroller already shrunk to host height.
+   const max=innerWidth>=380?459:427
+   const content=natural.offsetHeight
+   let h=page==='home'?Math.min(max,content):content
+   for(const el of shell.querySelectorAll(':scope > :is(header,footer,nav,.detailActions)'))h+=el.offsetHeight
+   h=Math.max(145,Math.min(670,Math.ceil(h)+2))
+   if(lastHeight.current!==h){lastHeight.current=h;send('height:'+h)}
+  }
+  measure()
+  const observer=new ResizeObserver(measure)
+  observer.observe(natural)
+  window.addEventListener('resize',measure)
+  return()=>{observer.disconnect();window.removeEventListener('resize',measure)}
+ },[open,page,active,data])
+ const tabs=<GlassTabs aria-label="显示额度" className="mode" size="sm" value={used?'used':'left'} options={modes} onValueChange={v=>pref('used',v==='used')}/>
+ const reload=<Tool icon="refresh" action="refresh" name="刷新额度" cl={busy?'spin':''} act={refresh}/>
+ const empty=<div className="empty">{busy?'正在读取本机额度…':'暂无可显示的额度'}<small>{busy?'':'我的 AI · 连接状态'}</small></div>
+ const title={all:'我的 AI',settings:'显示设置',about:'关于',info:p?.name}
+ function home(){
+  return <>
+   <header><h1><Mark/>Qrow</h1>{tabs}<Tool action="theme" icon={dark?'sun':'moon'} name="切换主题" act={()=>pref('dark',!dark)}/><Tool action="settings" icon="gear" name="显示设置" act={()=>go('settings')}/></header>
+   <div className="scroll content"><div className="natural list">{visible.length?
+    visible.map(q=><Summary key={q.id} p={q} {...{now,used}} view={()=>turn(q.id)}/>):empty}
+   </div></div>
+   <footer><Action data-act="all" className="manage" onClick={()=>go('all')}>我的 AI <span>{visible.length}/{items.length}</span><Icon n="next"/></Action><small>{status}</small>{reload}</footer>
+  </>
+ }
+ function other(){
+  return <>
+   <header><Tool action="back" icon="back" name="返回" act={back}/><h1>{title[page]}</h1><Action data-act="home" onClick={()=>go('home')}>完成</Action></header>
+   <div className="scroll content"><div className="natural forms">
+    {page==='all'&&(items.length?<>
+     {items.map(q=><div className="device" key={q.id}>
+      <Action data-act={'info:'+q.id} onClick={()=>{setActive(q.id);go('info')}}><Logo id={q.id}/>
+       <span className="providerName"><b>{q.name}</b><small>{connected(q)?q.via:q.note||q.via}</small></span>
+       {!connected(q)&&<span className="tag">{regions[q.id]?'连接':q.detected?'查看原因':'安装指引'}</span>}<Icon n="next"/>
+      </Action>
+      {connected(q)&&<Action className="visibility" data-act={'visible:'+q.id} aria-label={'显示 '+q.name} aria-pressed={!hidden.includes(q.id)} onClick={()=>toggle(q.id)}><Switch on={!hidden.includes(q.id)}/></Action>}
+     </div>)}
+    </>:empty)}
+    {page==='info'&&p&&<>
+     {connected(p)&&!hidden.includes(p.id)&&<Action onClick={()=>turn(p.id)}>查看{p.id===7?'余额':'额度'}<Icon n="next"/></Action>}
+     <Connect {...{p,refresh}}/>
+    </>}
+    {page==='settings'&&<>
+     <p>弹窗宽度</p><Choices label="弹窗宽度" options={['自动','宽版','紧凑','窄版']} value={Math.max(0,widthValues.indexOf(width))} change={i=>pref('width',widthValues[i])}/>
+     {[['strip','天气旁显示额度',strip],['dark','深色模式',dark],['motion','流光动效',motion]].map(([key,label,on])=>
+      <Action key={key} data-act={key} aria-pressed={on} onClick={()=>pref(key,!on)}>{label}<Switch on={on}/></Action>)}
+     <Action data-act="interval" onClick={()=>pref('interval',({1:5,5:10,10:15,15:1})[interval])}>自动刷新<small>{interval} 分钟</small></Action>
+     <Action data-act="all" onClick={()=>go('all')}>我的 AI <Icon n="next"/></Action>
+     <Action onClick={()=>go('about')}>关于 <Icon n="next"/></Action>
+     <div className="line"><Action data-act="refresh" onClick={refresh}>重新检测</Action><Action data-act="quit" onClick={()=>send('quit')}>退出程序</Action></div>
+    </>}
+    {page==='about'&&<div className="about"><Mark/><h2>Qrow</h2><p>AI 额度 · Windows 11 测试版</p></div>}
+   </div></div>
+  </>
+ }
+ if(!open)return null
+ const detail=page==='detail'&&p&&visible.includes(p)
+ return <div className={'stage native'+(motion?'':' still')} data-surface="轻透">
+  <div className="frame">
+   <GlassCard className={'quota-shell shell '+(page==='home'?'main':detail?'details':'other')} {...glass}>
+    <span className="dust" aria-hidden="true"/>
+    {page==='home'?home():detail?<Details {...{p,visible,used,now,tabs,reload,status,go,turn,menu,setMenu,motion}}/>:other()}
+   </GlassCard>
+  </div>
+ </div>
 }
+createRoot(document.getElementById('panel')).render(<App/>)

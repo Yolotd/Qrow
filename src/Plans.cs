@@ -25,7 +25,8 @@ internal static partial class Readers {
         new PlanRoute(9,"智谱 BigModel","AIQUOTA_GLM_KEY","https://open.bigmodel.cn/api/monitor/usage/quota/limit","https://bigmodel.cn/coding-plan/personal/usage",false),
         new PlanRoute(9,"Z.ai 海外","AIQUOTA_ZAI_KEY","https://api.z.ai/api/monitor/usage/quota/limit","https://z.ai/manage-apikey/subscription",false),
         new PlanRoute(10,"MiniMax 国内","AIQUOTA_MINIMAX_CN_KEY","https://api.minimax.cn/v1/token_plan/remains","https://platform.minimax.cn/console/usage"),
-        new PlanRoute(10,"MiniMax 海外","AIQUOTA_MINIMAX_GLOBAL_KEY","https://api.minimax.io/v1/token_plan/remains","https://platform.minimax.io/subscribe/token-plan")
+        new PlanRoute(10,"MiniMax 海外","AIQUOTA_MINIMAX_GLOBAL_KEY","https://api.minimax.io/v1/token_plan/remains","https://platform.minimax.io/subscribe/token-plan"),
+        new PlanRoute(7,"DeepSeek API","AIQUOTA_DEEPSEEK_KEY","https://api.deepseek.com/user/balance","https://platform.deepseek.com/api_keys")
     };
     static Provider Plan(int id,string name,string desktop,bool cli=false){
         bool present=Routes.Any(r=>r.Id==id&&File.Exists(Path.Combine(LocalData.Folder,r.Variable+".dat")));
@@ -42,6 +43,16 @@ internal static partial class Readers {
            (Number(Get(data,"base_resp"),"status_code")??0)!=0){
             p.note="套餐服务未返回有效授权或额度";return;
         }
+        if(p.id==7){
+            foreach(var info in Items(data,"balance_infos")){
+                string currency=Str(info,"currency");
+                if(currency!="CNY"&&currency!="USD"||p.balances.Any(b=>b.currency==currency))continue;
+                if(!decimal.TryParse(Str(info,"total_balance"),NumberStyles.AllowLeadingSign|NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var amount))continue;
+                p.balances.Add(new Balance{currency=currency,amount=amount.ToString("0.00##########################",CultureInfo.InvariantCulture)});
+            }
+            p.note=p.balances.Count==0?"未返回有效 API 余额":"";
+            return;
+        }
         if(p.id==8)Kimi(p,json);else if(p.id==9)Glm(p,json);else if(p.id==10)MiniMax(p,json);
         if(p.rows.Count==0)p.note="未返回可识别的套餐周期";
     }
@@ -53,6 +64,17 @@ internal static partial class Readers {
             Add(p,(global?"global-":"")+b.key,label,b.period,b.left,b.reset);
         }
         p.regions.Add(new RegionStatus{label=route.Label,connected=result.rows.Count>0,note=result.note});
+    }
+    static async Task QueryDeepSeek(Provider p){
+        var route=Routes.Single(r=>r.Id==7);
+        string key;
+        try{key=Config(route.Variable);}
+        catch{p.note="无法解密余额查询授权，请重新连接";return;}
+        if(string.IsNullOrEmpty(key))return;
+        p.detected=true;
+        var result=await QueryRegion(route,key);
+        p.balances=result.balances;
+        p.note=result.note;
     }
     static async Task QueryPlan(Provider p,Detection d) {
         var routes=Routes.Where(r=>r.Id==p.id).ToArray();

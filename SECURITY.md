@@ -2,10 +2,10 @@
 
 ## 什么会留在电脑上
 
-AI 额度没有开发者服务器、云端账号、跨设备同步、统计上报或自动反馈功能。应用的额度读数在进程内处理，退出后不保存历史。分发版没有额度截图或原始响应导出功能。
+Qrow 没有开发者服务器、云端账号、跨设备同步、统计上报或自动反馈功能。应用的额度读数在进程内处理，退出后不保存历史。分发版没有额度截图或原始响应导出功能。
 
 - 每个 Windows 账户使用自己的 `%LOCALAPPDATA%\AIQuotaWin\Private`。应用目录和便携 ZIP 不用来保存个人配置。私有目录的访问名单限当前用户和 SYSTEM。请以普通用户运行，使用本机固定磁盘。重定向目录可能无法使用。
-- `appearance.dat` 存放显示开关、刷新间隔和已选周期。可选的 `AIQUOTA_*.dat` 各自存放一项套餐授权。两类文件使用 [Windows DPAPI 当前用户保护](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope)。旧版 `appearance.txt` 可作为初次读取的显示偏好，原文件保留。
+- `appearance.dat` 存放显示开关、弹窗宽度、隐藏的平台和刷新间隔。可选的 `AIQUOTA_*.dat` 各自存放一项套餐或 DeepSeek 余额查询授权。两类文件使用 [Windows DPAPI 当前用户保护](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope)。旧版 `appearance.txt` 可作为初次读取的显示偏好，原文件保留。
 - WebView2 使用应用专用目录和 InPrivate 模式，禁止页面远程资源、外部导航、下载及扩展。禁用 WebView2 默认崩溃上报。运行时仍可能写入本地运行文件。各服务商的客户端自行管理登录、缓存和日志。
 - 同一 Windows 账户下的其他程序有可能解密该账户的文件。共用电脑请分开 Windows 账户，并分别登录自己的服务商账号。这里的隔离不能防御已失陷的系统、管理员取权、手动同步或第三方备份。
 

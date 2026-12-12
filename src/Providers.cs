@@ -20,7 +20,11 @@ internal sealed class RegionStatus {
     public string label,note;
     public bool connected;
 }
+internal sealed class Balance { public string currency,amount; }
 internal sealed class Provider {
+    public bool pending;
+    public bool HasValue()=>rows.Count>0||balances.Count>0;
+    public List<Balance> balances=new List<Balance>();
     public int id;
     public string name,via,plan="",note="",action="";
     public bool detected;
@@ -29,14 +33,25 @@ internal sealed class Provider {
     public Provider(int i,string n,string method,bool present,string msg="",string link=""){
         id=i;name=n;via=method;detected=present;note=msg;action=link;
     }
-    public Bucket Primary(string selected) {
-        return rows.FirstOrDefault(r=>r.key==selected)
-            ??rows.FirstOrDefault(r=>r.key=="gemini-5h")
+    public Bucket Primary() {
+        return rows.FirstOrDefault(r=>r.key=="gemini-5h"&&r.period=="5 小时")
             ??rows.FirstOrDefault(r=>r.period=="5 小时")
+            ??rows.FirstOrDefault(r=>r.period=="每周")
             ??rows.FirstOrDefault();
     }
     public void OrderWindows(){
-        rows=rows.GroupBy(r=>r.group).SelectMany(g=>g.OrderBy(r=>r.period=="5 小时"?0:1)).ToList();
+        rows=rows.GroupBy(r=>r.group).SelectMany(g=>g.OrderBy(r=>r.period=="5 小时"?0:r.period=="每周"?1:2)).ToList();
+    }
+}
+internal static class RefreshPolicy {
+    public static long Next(long started,int minutes,Provider[] items){
+        long due=started+minutes*60;
+        foreach(var p in items)foreach(var row in p.rows)
+            if(row.reset>started&&row.reset<due)due=row.reset.Value;
+        return due;
+    }
+    public static bool Due(long now,long started,long next,bool opening=false){
+        return now<started||now>=next||(opening&&now-started>=60);
     }
 }
 internal static partial class Readers {
@@ -122,6 +137,9 @@ internal static partial class Readers {
             if(id.Length>48||!id.All(c=>char.IsLetterOrDigit(c)||"-_ .".Contains(c)))continue;
             foreach(var field in new[]{"primary","secondary"}){
                 var w=Get(g,field); double? minutes=Num(w,"windowDurationMins")??Num(w,"window_duration_mins");
+#if QUOTA_DIAGNOSTICS
+                if(id=="codex"&&w!=null)Host.Log("Codex "+field+" windowDurationMins="+(minutes?.ToString()??"unknown"));
+#endif
                 string period=minutes==10080?"每周":minutes==null||minutes<=0?"当前周期":minutes%1440==0?minutes/1440+" 天":minutes%60==0?minutes/60+" 小时":minutes+" 分钟";
                 Add(p,id+"-"+field,id=="codex"?"Codex":id,period,100-(Num(w,"usedPercent")??Num(w,"used_percent")),Epoch(w,"resetsAt")??Epoch(w,"resets_at"));
             }
@@ -288,13 +306,14 @@ internal static partial class Readers {
             new Provider(4,"Cursor","Cursor 编辑器",d.Cursor,"尚未接入订阅授权","https://cursor.com/download"),
             new Provider(5,"Gemini","Gemini CLI",d.Gemini,"独立工具，个人额度请查看 Antigravity","https://geminicli.com/docs/get-started/installation/"),
             new Provider(6,"Grok Build",d.Grok!=null?"Grok Build CLI":"Grok Bot",d.Grok!=null||d.GrokBot,d.Grok==null?"未找到 Grok Build CLI":"","https://docs.grok.com/build/agents-window/help/getting-started/install"),
-            new Provider(7,"DeepSeek","开发者平台",false,"API 余额尚未接入","https://platform.deepseek.com/"),
+            new Provider(7,"DeepSeek","API 余额",false,"请在本机授权后查询余额","https://platform.deepseek.com/"),
             Plan(8,"Kimi Code",d.KimiDesktop),
             Plan(9,"智谱 ZCode",d.ZCodeDesktop),
             Plan(10,"MiniMax Code",d.MiniDesktop,d.Mmx!=null)};
         // Expose only finished providers to the UI. Do not share rows still being mutated.
-        var preview=all.Select(p=>new Provider(p.id,p.name,p.via,p.detected,p.note==""?"正在查询…":p.note,p.action)).ToArray();
+        var preview=all.Select(p=>new Provider(p.id,p.name,p.via,p.detected,p.note==""?"正在查询…":p.note,p.action){pending=true}).ToArray();
         var tasks=new Dictionary<int,Task>{
+            [7]=Task.Run(()=>QueryDeepSeek(all[7])),
             [8]=Task.Run(()=>QueryPlan(all[8],d)),[9]=Task.Run(()=>QueryPlan(all[9],d)),[10]=Task.Run(()=>QueryPlan(all[10],d)),
             [2]=Task.Run(()=>Read(all[2],d.ClaudeCli,"-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --tools \"\" --disable-slash-commands --setting-sources \"\"",ClaudeUsage)),
             [0]=Task.Run(()=>Read(all[0],d.Codex,"app-server --listen stdio://",OpenAI)),
@@ -307,9 +326,9 @@ internal static partial class Readers {
             bool changed=false;
             foreach(var id in tasks.Where(t=>t.Value.IsCompleted).Select(t=>t.Key).ToArray()){
                 var p=all[id];
-                try{await tasks[id];}catch{p.rows.Clear();p.note="查询失败，请检查授权";}
+                try{await tasks[id];}catch{p.rows.Clear();p.balances.Clear();p.note="查询失败，请检查授权";}
                 p.OrderWindows();preview[id]=p;tasks.Remove(id);
-                changed|=p.rows.Count>0;
+                changed|=p.HasValue();
             }
             if(changed&&tasks.Count>0)progress?.Report(preview.ToArray());
         }

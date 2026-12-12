@@ -1,7 +1,7 @@
-param([switch]$SkipUi)
+param([switch]$SkipUi,[switch]$SetupPreview)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
-$dest='dist\AIQuota'
+$dest='dist\Qrow'
 foreach($dir in 'build','build\checks',$dest){New-Item -ItemType Directory -Force -Path $dir | Out-Null}
 if(!(Test-Path 'build\webview.zip')){Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4370.26/microsoft.web.webview2.1.0.4370.26.nupkg' -OutFile 'build\webview.zip'}
 if((Get-FileHash 'build\webview.zip').Hash -ne '1C0DACAC84B70109B3FD42F90C53A0BA942ABC3A87590D7A4E0CCD86E4A06CF4'){throw 'WebView2 hash mismatch'}
@@ -34,30 +34,37 @@ if($LASTEXITCODE){throw 'Probe build failed'}
 dotnet $csc @common /target:exe "/out:build\PrivacyTests.exe" @base tests/Privacy.cs
 if($LASTEXITCODE){throw 'Privacy tests build failed'}
 if(!(Test-Path src/Host.cs)){return}
-dotnet $csc @common @wv @assets /target:winexe "/out:$dest\AIQuota.exe" @base src/Host.cs src/PlanDialog.cs
+dotnet $csc @common @wv @assets /target:winexe /win32icon:src/assets/app.ico "/out:$dest\Qrow.exe" @base src/Host.cs src/PlanDialog.cs
 if($LASTEXITCODE){throw 'App build failed'}
-dotnet $csc @common @wv @assets /define:QUOTA_DIAGNOSTICS /target:winexe "/out:build\QuotaDiagnostics.exe" @base src/Host.cs src/PlanDialog.cs
+dotnet $csc @common @wv @assets /define:QUOTA_DIAGNOSTICS /target:winexe /win32icon:src/assets/app.ico "/out:build\QuotaDiagnostics.exe" @base src/Host.cs src/PlanDialog.cs
 if($LASTEXITCODE){throw 'Diagnostics build failed'}
 & ./build/Probe.exe
 if($LASTEXITCODE){throw 'Reader tests failed'}
 # Explicit allowlist excludes optional provider binaries, local preferences and account test output.
-$files=@('AIQuota.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','providers.md','SECURITY.md')
+$files=@('Qrow.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','providers.md','SECURITY.md')
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zipPath=Join-Path $PWD 'dist\AIQuota-win-x64.zip'
+$zipPath=Join-Path $PWD 'dist\Qrow-win-x64.zip'
 $stream=[IO.File]::Open($zipPath,[IO.FileMode]::Create)
 try{
  $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create)
  try{foreach($f in $files){[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dest $f),$f) | Out-Null}}finally{$zip.Dispose()}
 }finally{$stream.Dispose()}
-dotnet $csc @common /target:winexe "/out:dist\AIQuota-Setup.exe" "/resource:$zipPath,payload.zip" @base src/Setup.cs
+dotnet $csc @common /target:winexe /win32icon:src/assets/app.ico /resource:src/assets/app.png,app.png "/out:dist\Qrow-Setup.exe" "/resource:$zipPath,payload.zip" @base src/Setup.cs
 if($LASTEXITCODE){throw 'Setup build failed'}
-Get-FileHash dist/AIQuota-Setup.exe,dist/AIQuota-win-x64.zip | ForEach-Object {"$($_.Hash)  $([IO.Path]::GetFileName($_.Path))"} | Set-Content dist/SHA256SUMS.txt -Encoding ascii
-$tester=[IO.File]::Open((Join-Path $PWD 'dist\AIQuota-Tester.zip'),[IO.FileMode]::Create)
+if($SetupPreview){
+    dotnet $csc @common /target:exe /define:SETUP_PREVIEW /win32icon:src/assets/app.ico /resource:src/assets/app.png,app.png "/out:build\SetupPreview.exe" @base src/Setup.cs
+    if($LASTEXITCODE){throw 'Preview build failed'}
+    & ./build/SetupPreview.exe
+    if($LASTEXITCODE){throw 'Setup rendering failed'}
+}
+Get-FileHash dist/Qrow-Setup.exe,dist/Qrow-win-x64.zip | ForEach-Object {"$($_.Hash)  $([IO.Path]::GetFileName($_.Path))"} | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+$tester=[IO.File]::Open((Join-Path $PWD 'dist\Qrow-Tester.zip'),[IO.FileMode]::Create)
 try{
     $zip=[IO.Compression.ZipArchive]::new($tester,[IO.Compression.ZipArchiveMode]::Create)
     try{
-        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path dist/AIQuota-Setup.exe).Path,'AIQuota-Setup.exe') | Out-Null
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path dist/Qrow-Setup.exe).Path,'Qrow-Setup.exe') | Out-Null
         [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path docs/testing.md).Path,'测试须知.txt') | Out-Null
     }finally{$zip.Dispose()}
 }finally{$tester.Dispose()}
-Get-FileHash dist/AIQuota-Tester.zip | ForEach-Object {"$($_.Hash)  AIQuota-Tester.zip"} | Add-Content dist/SHA256SUMS.txt -Encoding ascii
+Get-FileHash dist/Qrow-Tester.zip | ForEach-Object {"$($_.Hash)  Qrow-Tester.zip"} | Add-Content dist/SHA256SUMS.txt -Encoding ascii

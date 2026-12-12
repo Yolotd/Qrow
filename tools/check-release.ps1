@@ -22,9 +22,10 @@ function Test-PublicBytes([byte[]]$Data){
         }
     }
 }
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-Test-PublicBytes ([IO.File]::ReadAllBytes((Resolve-Path dist/AIQuota-Setup.exe).Path))
-foreach($name in 'AIQuota-win-x64.zip','AIQuota-source.zip','AIQuota-Tester.zip'){
+Test-PublicBytes ([IO.File]::ReadAllBytes((Resolve-Path dist/Qrow-Setup.exe).Path))
+foreach($name in 'Qrow-win-x64.zip','Qrow-source.zip','Qrow-Tester.zip'){
     $zip=[IO.Compression.ZipFile]::OpenRead((Resolve-Path "dist/$name").Path)
     try{
         foreach($entry in $zip.Entries){
@@ -35,4 +36,19 @@ foreach($name in 'AIQuota-win-x64.zip','AIQuota-source.zip','AIQuota-Tester.zip'
         }
     }finally{$zip.Dispose()}
 }
-Write-Output "History ($($commits.Count) commits), installer and archive path checks passed."
+$notices=[IO.File]::ReadAllText((Resolve-Path 'src/ui/THIRD-PARTY-NOTICES.txt').Path).Replace([string][char]13,'')
+foreach($dir in 'vendor','node_modules/react','node_modules/react-dom','node_modules/scheduler','node_modules/@ui-sdk/core','node_modules/@ui-sdk/react','node_modules/tailwindcss'){
+    $license=[IO.File]::ReadAllText((Resolve-Path "src/ui/$dir/LICENSE").Path).Replace([string][char]13,'').Trim()
+    if(!$license -or !$notices.Contains($license)){throw "Missing full license for $dir"}
+    if(Get-ChildItem -LiteralPath "src/ui/$dir" -Filter 'NOTICE*' -File){throw "Review new NOTICE for $dir"}
+}
+$files=@{'THIRD-PARTY-NOTICES.txt'='src/ui/THIRD-PARTY-NOTICES.txt';'LICENSE-Lobe.txt'='src/assets/LICENSE-Lobe.txt';'WebView2-LICENSE.txt'='build/webview/LICENSE.txt';'WebView2-NOTICE.txt'='build/webview/NOTICE.txt'}
+$archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path 'dist/Qrow-win-x64.zip').Path)
+try{
+    foreach($file in $files.Keys){
+        $inputStream=$archive.GetEntry($file).Open()
+        try{if((Get-FileHash -InputStream $inputStream).Hash -ne (Get-FileHash -LiteralPath $files[$file]).Hash){throw "Changed license file $file"}}
+        finally{$inputStream.Dispose()}
+    }
+}finally{$archive.Dispose()}
+Write-Output "History ($($commits.Count) commits), installer, archive path and license file checks passed."

@@ -6,7 +6,11 @@
 - [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 通过 `agy usage --json` 获取模型组及窗口。仅处理成功、零轮次的 usage 数据。只采集比例与重置时间。个人用户使用 Google 账号登录，Gemini API Key 模式不可用。未找到客户端时展示安装指引。首次登录始终由用户在官方客户端完成。
 - [GitHub CLI](https://cli.github.com/) 使用已登录的 github.com 账号查询 Copilot 的高级请求。企业权限、计费变更或额度上限缺失会使比例不可用。Microsoft Copilot 不等同 GitHub Copilot。
 - [Claude Code](https://code.claude.com/docs/en/statusline) 尝试实验性的 `get_usage` 控制请求，识别 5 小时、每周和模型窗口。若返回 `rate_limits_available=false`，显示原因。保持原有状态栏配置。商店版 Claude 只做安装检测。Cursor 需专门的订阅授权，当前不从编辑器提取会话。[Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs) 在命令可用时执行 `grok usage --json`，兼容已知的新旧计费字段。仅返回交互查询提示时不继续操作。Gemini CLI 与 Antigravity 不合并。DeepSeek 的[余额接口](https://api-docs.deepseek.com/api/get-user-balance/)按币种计价，不作为时间窗口。
-- 登录失效、接口不支持或超时会在「我的 AI」显示原因。界面采用手选优先、否则 5 小时优先的统一规则。有多个 5 小时窗口时优先 Gemini，否则按提供方顺序。多平台不会把不同来源的余额相加。
+- 登录失效、接口不支持或超时会在「我的 AI」显示原因。界面自动显示 5 小时额度，其次每周，再回退到其他可用周期。有多个 5 小时窗口时优先 Gemini，否则按提供方顺序。多平台不会把不同来源的余额相加。
+
+## DeepSeek 余额
+
+「我的 AI」中打开 DeepSeek，选择「本机授权」。程序仅向 `https://api.deepseek.com/user/balance` 发起 GET 请求，读取返回的 `balance_infos[].total_balance`。CNY 和 USD 分开显示，不换算汇率或百分比。缺少授权、查询失败或无法识别的币种不补零。请勿在聊天、问题报告或截图中提供 API 密钥。API 密钥可能具备其他付费调用权限，应用仅使用余额查询。该路径已用合成数据测试。
 
 ## 国内与海外套餐
 
@@ -32,7 +36,7 @@
 
 ## 参考清单
 
-以下项目用于原理对照，额度读取器以 C# 独立实现，未拷贝第三方的登录逻辑。
+额度读取器以 C# 独立实现。实际使用的代码、品牌图形、参考资料与授权边界见仓库 docs/licensing.md。
 
 |参考|借鉴范围|
 |---|---|
