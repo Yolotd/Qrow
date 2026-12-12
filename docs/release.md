@@ -8,13 +8,20 @@
 
 ## 测试口径
 
-在交互式 Windows 11 桌面运行以下可选测试，检查任务栏层级和实际窗口材质。第一项仅在天气旁显示一条临时测试条，第二项在两种纯色底板上渲染模拟额度和空白授权窗，将测试区域图片保存在本机 `build/checks/glass`。运行期间不要在测试窗口输入真实信息。两个诊断程序均不随 Qrow 分发。
+在交互式 Windows 11 桌面运行以下可选测试。两个诊断程序均不随 Qrow 分发。
+
+- `--exercise` 检查桌面窗口识别，在天气旁短时显示测试条并验证层级恢复。`--switch` 和 `--fullscreen` 需要 Qrow 运行且额度条可见，会切换测试窗或短暂全屏。另用 Win+D 手动检查真实桌面切换。
+- GlassProbe 使用模拟额度和空白授权窗。默认检查红蓝底色，`--resize` 检查收起重开、长短面板切换及透色均匀性，`--menu` 检查托盘菜单。测试窗口截图只保存在本机 `build/checks/glass`，勿在测试窗口输入真实信息。
 
 ~~~powershell
 ./tools/build.ps1 -StripProbe
 ./build/StripProbe.exe --exercise
+./build/StripProbe.exe --switch
+./build/StripProbe.exe --fullscreen
 ./tools/build.ps1 -GlassProbe
 ./build/checks/glass/GlassProbe.exe
+./build/checks/glass/GlassProbe.exe --resize
+./build/checks/glass/GlassProbe.exe --menu
 ~~~
 
 提交后运行以下命令。脚本检查可达 Git 历史中的常见敏感文件和密钥格式，并检查安装器及三个 ZIP 中的本机路径。仍需人工复核提交者、提交信息和发布附件。

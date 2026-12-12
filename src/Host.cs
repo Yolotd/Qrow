@@ -33,7 +33,7 @@ internal static class Backdrop {
     }
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr handle,int attribute,ref int value,int length);
     [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr handle,ref Padding margins);
-    internal static bool Apply(Form form,bool dark){
+    internal static bool Apply(Control form,bool dark){
         int theme=dark?1:0,corners=2,material=3;
         var handle=form.Handle;
         DwmSetWindowAttribute(handle,20,ref theme,4);
@@ -56,8 +56,6 @@ static class Host {
     [DllImport("user32")] internal static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32")] internal static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32")] internal static extern bool DestroyIcon(IntPtr handle);
-    [DllImport("gdi32")] internal static extern IntPtr CreateRoundRectRgn(int left,int top,int right,int bottom,int w,int h);
-    [DllImport("user32")] internal static extern int SetWindowRgn(IntPtr handle,IntPtr region,bool draw);
     internal struct RECT{public int left,top,right,bottom;}
     internal static Stream Resource(string key)=>Assembly.GetExecutingAssembly().GetManifestResourceStream(key);
 #if QUOTA_DIAGNOSTICS || GLASS_PROBE
@@ -90,6 +88,54 @@ static class Host {
                 return Environment.ExitCode;
             }catch(Exception e){Log(e.GetType().Name+" "+e.StackTrace);if(!Check)MessageBox.Show("启动失败，请确认已完整安装 Qrow并安装 WebView2。");return 3;}
         }
+    }
+}
+// Observe only window transitions, never input or window contents. Out-of-context
+// callbacks run on the registering message loop and are coalesced before layout.
+internal sealed class TaskbarWatch:IDisposable {
+    delegate void Notice(IntPtr hook,uint code,IntPtr window,int obj,int child,uint thread,uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,Notice callback,uint process,uint thread,uint flags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
+    readonly List<IntPtr> hooks=new List<IntPtr>();
+    readonly Control owner;
+    readonly Action update;
+    readonly Notice callback;
+    readonly Timer settle=new Timer();
+    bool pending,disposed;
+    IntPtr bar;
+    internal TaskbarWatch(Control owner,Action update){
+        this.owner=owner;this.update=update;callback=Changed;
+        bar=Host.FindWindow("Shell_TrayWnd",null);
+        // Foreground, switch end, minimize end and window bounds (including F11 in-place).
+        foreach(uint code in new uint[]{3,0x15,0x17,0x800B}){
+            var hook=SetWinEventHook(code,code,IntPtr.Zero,callback,0,0,0);
+            if(hook!=IntPtr.Zero)hooks.Add(hook);
+        }
+        settle.Tick+=(s,e)=>{
+            settle.Stop();
+            if(disposed)return;
+            update();
+            if(settle.Interval==16){settle.Interval=140;settle.Start();}
+        };
+    }
+    void Changed(IntPtr hook,uint code,IntPtr window,int obj,int child,uint thread,uint time){
+        if(disposed||pending||!owner.IsHandleCreated)return;
+        if(code==0x800B&&(obj!=0||child!=0||window==IntPtr.Zero||(window!=bar&&window!=Host.GetForegroundWindow())))return;
+        pending=true;
+        try{owner.BeginInvoke(new Action(()=>{
+            pending=false;
+            if(disposed)return;
+            bar=Host.FindWindow("Shell_TrayWnd",null);
+            update();
+            // Explorer can finish reordering the taskbar after the foreground event.
+            settle.Stop();settle.Interval=16;settle.Start();
+        }));}catch(InvalidOperationException){pending=false;}
+    }
+    public void Dispose(){
+        if(disposed)return;
+        disposed=true;settle.Dispose();
+        foreach(var hook in hooks)UnhookWinEvent(hook);
+        hooks.Clear();
     }
 }
 internal sealed class Strip:Form {
@@ -131,14 +177,36 @@ internal sealed class Strip:Form {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
     // Explorer can move its own topmost taskbar in front of a topmost form.
     // Only repair an observed occlusion. Never activate or reposition Explorer.
-    internal bool BehindTaskbar(IntPtr bar){
-        var self=Handle;
-        bool behind=false;
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int length);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window,int command);
+    static bool Above(IntPtr first,IntPtr second){
+        bool above=false;
         EnumWindows((window,data)=>{
-            if(window==bar)behind=true;
-            return window!=self&&!behind;
+            if(window==first)above=true;
+            return window!=second&&!above;
         },IntPtr.Zero);
-        return behind;
+        return above;
+    }
+    internal bool BehindTaskbar(IntPtr bar)=>Above(bar,Handle);
+    internal static bool Covered(IntPtr bar,Rectangle screen,IntPtr fg){
+        if(fg==IntPtr.Zero||fg==bar||fg==GetShellWindow()||IsIconic(fg)||!IsWindowVisible(fg))return false;
+        if(!Host.GetWindowRect(fg,out var full)||full.top>screen.Top||full.left>screen.Left||full.right<screen.Right||full.bottom<screen.Bottom)return false;
+        var cls=new System.Text.StringBuilder(64);
+        GetClassName(fg,cls,cls.Capacity);
+        if(cls.ToString()=="Progman"||cls.ToString()=="WorkerW")return false;
+        return Above(fg,bar);
+    }
+    internal static bool TaskbarVisible(IntPtr bar,Rectangle screen,Host.RECT r){
+        return IsWindowVisible(bar)&&r.bottom==screen.Bottom&&r.top<screen.Bottom-20&&r.bottom-r.top<=125&&
+            !Covered(bar,screen,Host.GetForegroundWindow());
+    }
+    internal void Reveal(IntPtr bar){
+        if(!Visible)Show();
+        if(IsIconic(Handle)||!IsWindowVisible(Handle))ShowWindow(Handle,4); // SW_SHOWNOACTIVATE
+        KeepAboveTaskbar(bar);
     }
     internal void KeepAboveTaskbar(IntPtr bar){
         if(!Visible||!BehindTaskbar(bar))return;
@@ -235,7 +303,10 @@ internal sealed partial class Popup:Form {
     readonly WebView2 web=new WebView2();
     readonly Strip stripForm=new Strip();
     readonly Timer timer=new Timer{Interval=1500};
+    TaskbarWatch watch;
+    bool stripReady;
     readonly NotifyIcon tray=new NotifyIcon();
+    readonly TrayMenu menu;
     readonly HashSet<int> hidden=new HashSet<int>();
     int width;
     bool motion=true;
@@ -263,15 +334,15 @@ internal sealed partial class Popup:Form {
                 foreach(var line in lines)Option(line,false);
             }catch{tray.Text="Qrow · 未能读取本机偏好";}
         }
-        web.Dock=DockStyle.Fill;web.DefaultBackgroundColor=Color.Transparent;Controls.Add(web);
+        // The native child repaints before Chromium resumes after Show(). Match
+        // DWM's black glass surface (or the solid fallback) during that frame.
+        web.Dock=DockStyle.Fill;web.BackColor=BackColor;web.DefaultBackgroundColor=Color.Transparent;Controls.Add(web);
+        BackColorChanged+=(s,e)=>web.BackColor=BackColor;
         Shown+=Start;
         Deactivate+=(s,e)=>{if(!Host.Check&&ready&&Visible&&!closing&&!authorizing)Collapse();};
         stripForm.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Left)OpenPanel(stripForm.Hit(e.Location));};
         tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Toggle();};
-        var menu=new ContextMenuStrip();
-        menu.Items.Add("显示额度",null,(s,e)=>OpenPanel());
-        menu.Items.Add("刷新额度",null,(s,e)=>RefreshData());
-        menu.Items.Add("退出",null,(s,e)=>Close());
+        menu=new TrayMenu(()=>dark,()=>OpenPanel(),RefreshData,Close);
         tray.ContextMenuStrip=menu;stripForm.ContextMenuStrip=menu;
         tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Icon=tray.Icon;tray.Text="Qrow · AI 额度";tray.Visible=!Host.Check;
@@ -334,6 +405,7 @@ internal sealed partial class Popup:Form {
             items=new[]{new Provider(0,"Codex","",true){plan="Pro 100",rows={new Bucket{group="Codex",period="每周",left=38,reset=Readers.Now+86400}}}};
             at=Readers.Now;
 #else
+            if(!Host.Check)watch=new TaskbarWatch(this,SyncTaskbar);
             RefreshData();timer.Start();
 #endif
             using(var r=new StreamReader(Host.Resource("panel.html")))core.NavigateToString(r.ReadToEnd());
@@ -402,7 +474,12 @@ internal sealed partial class Popup:Form {
         RefreshData();
     }
     int generation;
-    void ResizeCheck(){ClientSize=new Size((int)Math.Ceiling(410*ScaleFactor),(int)Math.Ceiling(desired*ScaleFactor));}
+    void ResizeCheck(){
+#if GLASS_PROBE
+        if(anchor!=Point.Empty){SetPanelBounds(new Rectangle(anchor.X,anchor.Y-desired,410,desired));return;}
+#endif
+        ClientSize=new Size((int)Math.Ceiling(410*ScaleFactor),(int)Math.Ceiling(desired*ScaleFactor));
+    }
     void Send(object data){if(ready&&!closing)web.CoreWebView2.PostWebMessageAsJson(Readers.Json(data));}
     void Sync(){Send(new{items,busy,time=at,used,dark,width,motion,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed=missing.Any(id=>!hidden.Contains(id))});}
     void CheckRefresh(bool opening){
@@ -440,7 +517,7 @@ internal sealed partial class Popup:Form {
     void OpenPanel(int id=-1){
         if(!ready)return;
         CheckRefresh(true);
-        Place();Show();Backdrop.Apply(this,dark);Activate();Host.SetForegroundWindow(Handle);Send(new{kind="open",id});
+        Place();Show();Activate();Host.SetForegroundWindow(Handle);Send(new{kind="open",id});
     }
     void Place(){
         var area=Screen.PrimaryScreen.WorkingArea;float s=ScaleFactor;
@@ -448,10 +525,32 @@ internal sealed partial class Popup:Form {
         var h=(int)Math.Min(Math.Ceiling(desired*s),area.Height-22);
         int left=gap.Width>0?gap.Left-(int)(70*s):area.Left+(int)(12*s);
         var rect=new Rectangle(Math.Max(area.Left+6,Math.Min(left,area.Right-w-6)),area.Bottom-h-(int)(10*s),w,h);
+        SetPanelBounds(rect);
+    }
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
+    void SetPanelBounds(Rectangle rect){
         if(Bounds!=rect){
-            Bounds=rect;int radius=(int)(42*s);
-            Host.SetWindowRgn(Handle,Host.CreateRoundRectRgn(0,0,w+1,h+1,radius,radius),true);
+            // A bottom-anchored resize must not copy the old rounded surface.
+            const uint noCopyBits=0x100,noZOrder=4,noActivate=16;
+            if(!SetWindowPos(Handle,IntPtr.Zero,rect.X,rect.Y,rect.Width,rect.Height,noCopyBits|noZOrder|noActivate))Bounds=rect;
+            Invalidate(true);
+            Update();
         }
+    }
+    // Reuse the last rendered frame on a switch. Do not wait for UI Automation
+    // geometry or a network refresh and do not invalidate the quota display.
+    void SyncTaskbar(){
+        if(closing||!visibleStrip)return;
+        var bar=Host.FindWindow("Shell_TrayWnd",null);
+        if(bar==IntPtr.Zero||!Host.GetWindowRect(bar,out var r)||!Strip.TaskbarVisible(bar,Screen.PrimaryScreen.Bounds,r)){
+            if(stripForm.Visible)stripForm.Hide();
+            return;
+        }
+        if(!stripReady||gap.Top!=r.top||gap.Height!=r.bottom-r.top){
+            if(items.Any(p=>p.HasValue()&&!hidden.Contains(p.id)))LayoutStrip();
+            return;
+        }
+        stripForm.Reveal(bar);
     }
     async void LayoutStrip(){
         if(placing||closing)return;
@@ -459,14 +558,23 @@ internal sealed partial class Popup:Form {
         try{
             var bar=Host.FindWindow("Shell_TrayWnd",null);
             var screen=Screen.PrimaryScreen.Bounds;
-            if(bar==IntPtr.Zero||!Host.GetWindowRect(bar,out var r)||r.bottom!=screen.Bottom||r.top>=screen.Bottom-20||r.bottom-r.top>125||!visibleStrip){stripForm.Hide();gap=Rectangle.Empty;return;}
-            var fg=Host.GetForegroundWindow();
-            if(fg!=IntPtr.Zero&&fg!=bar&&Host.GetWindowRect(fg,out var full)&&full.top<=screen.Top&&full.left<=screen.Left&&full.right>=screen.Right&&full.bottom>=screen.Bottom){stripForm.Hide();return;}
+            if(bar==IntPtr.Zero||!Host.GetWindowRect(bar,out var r)||!visibleStrip){stripReady=false;stripForm.Hide();gap=Rectangle.Empty;return;}
+            if(r.bottom!=screen.Bottom||r.top>=screen.Bottom-20||r.bottom-r.top>125||!Strip.TaskbarVisible(bar,screen,r)){
+                stripForm.Hide();stripReady=false;return;
+            }
             float scale=Host.GetDpiForWindow(bar)/96f;
-            if(Readers.Now>=geometry||gap.Top!=r.top){
+            if(Readers.Now>=geometry||gap.Top!=r.top||gap.Height!=r.bottom-r.top){
                 var result=await Task.Run(()=>Strip.Gap(bar,r,scale));
                 if(closing)return;
-                gap=result;geometry=Readers.Now+5;
+                // During Show Desktop the shell can briefly return an empty button tree.
+                // Recheck once before discarding the last measured slot on an unchanged bar.
+                if(result.IsEmpty&&!gap.IsEmpty&&gap.Top==r.top&&gap.Height==r.bottom-r.top){
+                    await Task.Delay(150);
+                    if(closing)return;
+                    result=await Task.Run(()=>Strip.Gap(bar,r,scale));
+                    if(closing)return;
+                }
+                gap=result;geometry=Readers.Now+(gap.IsEmpty?1:5);
             }
             var list=new List<Tuple<int,string>>();
             foreach(var p in items){
@@ -483,12 +591,12 @@ internal sealed partial class Popup:Form {
             }
             stripForm.scale=scale;
             int stripWidth=stripForm.Fit(list,gap.Width);
-            if(stripWidth==0||Host.Check){stripForm.Hide();return;}
+            if(stripWidth==0||Host.Check||!visibleStrip){stripReady=false;stripForm.Hide();return;}
             stripForm.night=(int?)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme",1)==0;
             stripForm.Bounds=new Rectangle(gap.Left,gap.Top+(gap.Height-(int)(32*scale))/2,stripWidth,(int)(32*scale));
-            stripForm.Present();if(!stripForm.Visible)stripForm.Show();
-            stripForm.KeepAboveTaskbar(bar);
-        }catch{if(!closing)stripForm.Hide();}finally{placing=false;}
+            stripForm.Present();stripReady=true;
+            SyncTaskbar();
+        }catch{if(!closing){stripReady=false;stripForm.Hide();}}finally{placing=false;}
     }
 #if QUOTA_DIAGNOSTICS
     bool testing;
@@ -543,11 +651,11 @@ internal sealed partial class Popup:Form {
     void TryTest(){}
 #endif
     protected override void OnFormClosing(FormClosingEventArgs e){
-        closing=true;timer.Stop();tray.Visible=false;stripForm.Close();
+        closing=true;watch?.Dispose();timer.Stop();tray.Visible=false;stripForm.Close();
         base.OnFormClosing(e);
     }
     protected override void Dispose(bool disposing){
-        if(disposing){timer.Dispose();tray.Dispose();stripForm.Dispose();}
+        if(disposing){watch?.Dispose();timer.Dispose();tray.Dispose();stripForm.Dispose();menu?.Dispose();}
         base.Dispose(disposing);
     }
 }

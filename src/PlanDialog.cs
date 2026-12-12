@@ -104,8 +104,6 @@ internal sealed class PlanDialog:Form {
         FormClosing+=(s,e)=>secret.Clear();
         Shown+=(s,e)=>{
             Backdrop.Apply(this,night);
-            int radius=(int)(38*DeviceDpi/96f);
-            Host.SetWindowRgn(Handle,Host.CreateRoundRectRgn(0,0,Width+1,Height+1,radius,radius),true);
             secret.Focus();
         };
         ResumeLayout(true);

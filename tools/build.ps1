@@ -12,7 +12,7 @@ $sdk=Get-ChildItem "$env:ProgramFiles\dotnet\sdk" -Directory | Where-Object {Tes
 $csc="$($sdk.FullName)\Roslyn\bincore\csc.dll"
 $common=@('/nologo','/nostdlib+','/optimize+','/utf8output','/platform:x64','/langversion:latest','/codepage:65001')
 foreach($dll in 'mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Web.Extensions','System.IO.Compression','System.IO.Compression.FileSystem','System.Xml','Microsoft.CSharp'){$common+="/r:$fx\$dll.dll"}
-$wv=@('/win32manifest:src/Qrow.manifest')
+$wv=@('/win32manifest:src/Qrow.manifest','src/TrayMenu.cs')
 $common+="/r:$fx\System.Security.dll"
 foreach($dll in 'WindowsBase','UIAutomationTypes','UIAutomationClient'){$wv+="/r:$fx\WPF\$dll.dll"}
 Copy-Item 'src\assets\LICENSE-Lobe.txt' $dest -Force
