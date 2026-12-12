@@ -18,11 +18,13 @@ function play(replay=false,from=[]){
  function frame(now){
   let more=false;
   list.forEach(({el,ink,number,end,start},idx)=>{
-   const p=reduced.matches||end===start?1:Math.min(1,Math.max(0,(now-startAt-idx*36)/duration));
+   const p=reduced.matches||end===start?1:Math.min(1,Math.max(0,(now-startAt-Math.min(idx,4)*36)/duration));
    const t=1-Math.pow(1-p,3.6);
    const n=start+(end-start)*t;
    el.dataset.current=n.toFixed(3);
-   ink.style.width=n+'%';number.nodeValue=String(p===1?end:Math.round(n));
+   ink.style.width=n+'%';
+   const text=String(replay||p===1?end:Math.round(n));
+   if(number.nodeValue!==text)number.nodeValue=text;
    if(p<1&&p>.08)ink.classList.add('sweep');
    if(p<1)more=true;
   });

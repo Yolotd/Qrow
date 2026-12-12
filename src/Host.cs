@@ -203,7 +203,9 @@ internal sealed class Popup:Form {
             case "refresh":RefreshData();break;
             case "quit":Close();break;
             default:
-                if(msg.StartsWith("height:")&&int.TryParse(msg.Substring(7),out int h)){
+                if(msg.StartsWith("region:")&&int.TryParse(msg.Substring(7),out int region)&&region>=0&&region<Readers.Routes.Length){
+                    if(!Host.Check)try{Process.Start(Readers.Routes[region].Console);}catch{}
+                }else if(msg.StartsWith("height:")&&int.TryParse(msg.Substring(7),out int h)){
                     desired=Math.Max(145,Math.Min(h,670));
                     if(ready){if(Host.Check)ResizeCheck();else Place();}
                 }else if(msg.StartsWith("link:")&&int.TryParse(msg.Substring(5),out int i)&&i>=0&&i<items.Length){
@@ -216,7 +218,8 @@ internal sealed class Popup:Form {
     void Send(object data){if(ready&&!closing)web.CoreWebView2.PostWebMessageAsJson(Readers.Json(data));}
     void Sync(){Send(new{items,busy,time=at,used,dark,chosen,interval,strip=visibleStrip});}
     async void RefreshData(){
-        if(busy||Readers.Now<refreshAfter||closing)return;
+        if(busy||closing)return;
+        if(Readers.Now<refreshAfter){Send(new{kind="cooldown",seconds=refreshAfter-Readers.Now});return;}
         busy=true;refreshAfter=Readers.Now+12;
         Send(new{kind="busy"});
         try{

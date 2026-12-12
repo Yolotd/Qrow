@@ -15,6 +15,7 @@ const mark='<span class="dotmark"><i></i><i></i><i></i></span>';
 const brand=id=>'<img alt="" class="brand '+([3,4,6].includes(id)?'mono':'')+'" src="'+images[id]+'">';
 const button=(act,body,cls='my-link',title='')=>'<button data-act="'+act+'" class="'+cls+'" '+(title?'aria-label="'+title+'" title="'+title+'"':'')+'>'+body+'</button>';
 let items=[],busy=true,last=0,used=false,dark=false,screenName='home',active=0,origin='home',chosen={},strip=true,interval=5;
+const regionLabels={8:['Kimi 国内','Kimi 海外'],9:['智谱 BigModel','Z.ai 海外'],10:['MiniMax 国内','MiniMax 海外']};
 const stamp=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
 function timing(t){
  if(!t)return '未提供重置时间';
@@ -35,7 +36,7 @@ function row(p,r,i){
 function windows(p){
  if(!p.rows.length)return detail(p);
  const groups=[...new Set(p.rows.map(r=>r.group))];
- return groups.map(g=>'<section class="group"><h2>'+esc(g)+'</h2>'+p.rows.map((r,i)=>{
+ return (p.note?'<p class="fine">'+esc(p.note)+'</p>':'')+groups.map(g=>'<section class="group"><h2>'+esc(g)+'</h2>'+p.rows.map((r,i)=>{
   if(g!==r.group)return '';
   const n=Math.round(used?100-r.left:r.left),sel=primary(p)===r,low=r.left<=20;
   return button('pin:'+p.id+':'+i,'<span class="line"><span class="radio-dot '+(sel?'picked':'')+'"></span><b>'+esc(r.period)+'额度</b><span class="value '+(low?'low':'')+'">'+(expired(r)?'—':n+'<i>%</i>')+'</span></span>'+
@@ -43,19 +44,29 @@ function windows(p){
  }).join('')+'</section>').join('');
 }
 function all(){
- return items.map(p=>button('info:'+p.id,brand(p.id)+'<span class="provider-name">'+p.name+'<small>'+esc(p.rows.length?p.via:p.detected?p.note:'未检测到支持的客户端')+'</small></span><span class="state-tag">'+(p.rows.length?p.rows.length+' 项额度':p.detected?'查看原因':p.id===7?'查看说明':'安装指引')+'</span>'+icon('next','chev'),'device compact')).join('');
+ const sorted=items.slice().sort((a,b)=>Number(!!b.rows.length)-Number(!!a.rows.length)||Number(b.detected)-Number(a.detected));
+ return sorted.map(p=>{
+  const status=p.rows.length?p.rows.length+' 项额度':regionLabels[p.id]?'连接套餐':p.detected?'查看原因':p.id===7?'查看说明':'安装指引';
+  const subtitle=p.rows.length?p.via:regionLabels[p.id]?regionLabels[p.id].join(' · '):p.detected?p.note:p.id===7?'仅支持 API 余额':'未检测到客户端';
+  return button('info:'+p.id,brand(p.id)+'<span class="provider-name">'+esc(p.name)+'<small>'+esc(subtitle)+'</small></span><span class="state-tag">'+status+'</span>'+icon('next','chev'),'device compact');
+ }).join('');
+}
+function portals(p){
+ const labels=regionLabels[p.id];
+ if(!labels)return '';
+ return '<div class="portals">'+labels.map((name,i)=>button('region:'+((p.id-8)*2+i),esc(name)+' ↗','ghost')).join('')+'</div>';
 }
 function detail(p){
  const help=!p.rows.length?'<p class="reason">'+esc(p.note)+'</p>':'';
- const get=(!p.detected||p.id===1&&p.via.includes('缺少')||p.id===3&&p.note.includes('需要'))&&p.id!==7;
+ const get=(!p.detected||p.id===1&&p.via.includes('缺少')||[2,3].includes(p.id)&&p.note.includes('需要'))&&p.id!==7;
  return '<div class="explain"><div class="check"><span>'+esc(p.via)+'</span><span class="'+(p.detected?'yes':'')+'">'+(p.rows.length?'已连接':p.detected?'已识别':'未识别')+'</span></div>'+help+
- (get?button('link:'+p.id,[8,9].includes(p.id)?'前往官方套餐页面 ↗':'官方安装指引 ↗','primary wide'):'')+
+ (regionLabels[p.id]?portals(p)+'<p class="fine">国内与海外账号独立。仅打开官方控制台不会授予查询权限，接入方式见随附说明。</p>':get?button('link:'+p.id,'官方安装指引 ↗','primary wide'):'')+
  '<div class="live-tools">'+button('refresh','重新检测','ghost')+(p.rows.length?button('home','返回额度','primary'):'')+'</div></div>';
 }
 function settings(){
  return '<div class="explain"><div class="check">天气旁显示额度'+button('strip',strip?'已开启':'已关闭','ghost')+'</div><div class="check">自动刷新'+button('interval',interval+' 分钟','ghost')+'</div><p class="fine">仅在任务栏有空间时显示。右键托盘图标可退出。点击额度行可选择任务栏显示的周期。</p><div class="live-tools">'+button('all','管理 AI','ghost')+button('refresh','重新检测','ghost')+button('quit','退出程序','ghost')+'</div></div>';
 }
-function render(replay=false){
+function render(replay=false,from=[]){
  document.documentElement.classList.toggle('dark',dark);
  const home=screenName==='home',p=items[active],drill=screenName==='windows';
  const right=home?button('theme',icon(dark?'sun':'moon'),'square','切换深浅色')+button('settings',icon('gear'),'square','设置'):button('home','完成');
@@ -65,7 +76,7 @@ function render(replay=false){
  const foot=button(screenName==='all'?'home':'all',screenName==='all'?'返回额度':'我的 AI'+icon('next','chev'),'link')+
  '<small>'+(busy?'正在刷新…':last?stamp(last)+' 更新':'暂未更新')+'</small>'+button('refresh',icon('refresh'),'square '+(busy?'spin':''),'刷新额度');
  quotaUI.render({left,right,body,foot,showMode:home||drill,used,onMode:v=>{if(v!==used)toggleValues(()=>{used=v;send('used:'+(used?1:0));render()})}});
- play(replay);
+ if(!panel.hidden)play(replay,from);
  resize();
 }
 let oldHeight=0;
@@ -75,31 +86,45 @@ function resize(){
  const h=Math.ceil([...c.children].reduce((n,el)=>{const s=getComputedStyle(el);return n+el.offsetHeight+parseFloat(s.marginTop)+parseFloat(s.marginBottom)},0)+panel.querySelector('.top').offsetHeight+panel.querySelector('.bottom').offsetHeight+6);
  if(h!==oldHeight){oldHeight=h;send('height:'+h)}
 }
-function go(page){screenName=page;render(page==='home');panel.querySelector('.content').scrollTop=0}
+function go(page,replay=false){screenName=page;render(replay);panel.querySelector('.content').scrollTop=0}
+function back(){if(screenName==='home')send('hide');else go(screenName==='info'||screenName==='windows'?origin:'home')}
 document.addEventListener('click',e=>{
  const el=e.target.closest('[data-act]');if(!el)return;
  const [act,a,b]=el.dataset.act.split(':');
  if(act==='pin'){
   const r=items[+a].rows[+b];chosen[a]=r.key;send('pin:'+a+':'+r.key);
   go('home');
- }else if(act==='windows'){active=+a;go('windows')}
- else if(act==='info'){active=+a;go(items[active].rows.length?'windows':'info')}
+ }else if(act==='windows'){origin='home';active=+a;go('windows')}
+ else if(act==='info'){origin='all';active=+a;go(items[active].rows.length?'windows':'info')}
  else if(act==='theme'){dark=!dark;send('dark:'+(dark?1:0));render()}
  else if(act==='strip'){strip=!strip;send('strip:'+(strip?1:0));render()}
  else if(act==='interval'){interval=interval===5?10:interval===10?15:5;send('interval:'+interval);render()}
- else if(act==='back')go(screenName==='info'?'all':'home');
+ else if(act==='back')back();
  else if(['all','settings','home'].includes(act))go(act);
  else if(act==='refresh'){if(!busy)send('refresh')}
- else if(act==='link'||act==='quit')send(el.dataset.act);
+ else if(act==='link'||act==='region'||act==='quit')send(el.dataset.act);
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(screenName==='home')send('hide');else go(screenName==='info'?'all':'home')}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')back()});
 window.receive=m=>{
- if(m.kind==='open'){panel.hidden=false;go('home');return}
- if(m.kind==='hide'){panel.hidden=true;return}
- if(m.kind==='busy'){busy=true;render();return}
+ if(m.kind==='open'){panel.hidden=false;go('home',true);return}
+ if(m.kind==='hide'){cancelAnimationFrame(anim);panel.hidden=true;return}
+ if(m.kind==='cooldown'){
+  const hint=panel.querySelector('.bottom small');
+  if(hint){const old=hint.textContent;hint.textContent=m.seconds+' 秒后可刷新';setTimeout(()=>{if(!busy)hint.textContent=old},1500)}
+  return;
+ }
+ if(m.kind==='busy'){
+  busy=true;
+  const refresh=panel.querySelector('.bottom [data-act="refresh"]');
+  if(refresh){refresh.classList.add('spin');refresh.previousElementSibling.textContent='正在刷新…'}
+  return;
+ }
+ const prior=new Map([...panel.querySelectorAll('.rail')].map(el=>[el.closest('.summary').dataset.act,Number(el.dataset.current??el.dataset.n)]));
+ const initial=!last;
  items=m.items;busy=m.busy;last=m.time;dark=m.dark;strip=m.strip;used=m.used;chosen=m.chosen;interval=m.interval;
  if(!items[active]&&['windows','info'].includes(screenName))screenName='home';
- render(!busy);
+ const values=screenName==='home'?items.filter(x=>x.rows.length).map(x=>prior.get('windows:'+x.id)):[];
+ render(initial&&!busy,values);
 };
 host?.addEventListener('message',e=>window.receive(e.data));
 setInterval(()=>{if(!panel.hidden)for(const el of panel.querySelectorAll('[data-t]')){

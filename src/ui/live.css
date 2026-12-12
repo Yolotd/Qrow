@@ -30,6 +30,14 @@ html.dark,html.dark body{background:linear-gradient(135deg,#222e40,#172438 80%,#
 .state-tag{padding-right:1px}
 .primary:disabled{opacity:.65}
 .device small{line-height:17px}
+.portals{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.portals button{justify-content:center;min-height:38px}
+.device .provider-name small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.summary .name small,.top h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.summary .name small{max-width:128px}
+.dark .check span.yes{color:#90ead4}
+.dark .check span:not(.yes):last-child{color:#ffc085}
+.ghost:hover{background:#79abd744}
 .ghost{background:#9ebade26;padding:7px 10px;color:var(--accent);font-size:13px}
 .tick{color:var(--accent);font-size:12px}
 .bottom .reset{color:var(--accent);font-size:12px}
