@@ -4,9 +4,9 @@ Windows 11 x64 测试版。在任务栏天气右侧查看 AI 图标和用量，�
 
 ## 安装与使用
 
-- 在 Windows 11 打开 `Qrow-Setup.exe`，安装到当前用户的 `%LOCALAPPDATA%\Programs\AIQuotaWin`。开始菜单会增加“Qrow”。退出后再次运行安装包可更新或卸载。安装包尚未签名。
+- 在 Windows 11 打开 `Qrow-Setup.exe`，默认安装到 `%LOCALAPPDATA%\Programs\Qrow`。点「更改」选择本机目录，核对最终路径后安装。开始菜单会增加“Qrow”。退出后再次运行安装包可按上次位置更新或卸载。安装包尚未签名。
 - 也可将 `Qrow-win-x64.zip` 完整解压后运行 `Qrow.exe`。需要 Windows 自带的 .NET Framework 4.8 和 [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。无需 Node.js 或 .NET SDK 即可使用主程序。
-- 反重力使用 Google 的 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)。已安装用户直接使用。缺失时可在安装向导中选装官方组件，按 Google 当前发布清单核对 SHA-512 和 Google LLC 数字签名，仅放在应用目录。也可从官网自行安装。Git 仓库和分发包不含 Google 可执行文件。
+- 反重力使用 Google 的 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)。已安装用户直接使用。缺失时可在「我的 AI」中查看官方安装指引。安装器只安装 Qrow。Git 仓库和分发包不含 Google 可执行文件。
 - 只显示有有效读数的平台，每个平台占一行。首页与任务栏优先显示 5 小时额度，其次每周，再显示其余可用周期。详情按模型组只读展示。没有可用上限时不猜百分比。
 - 点「我的 AI」查看各平台的识别状态和诊断。点刷新按钮可立即查询，连续查询至少间隔 12 秒。右键托盘可退出。不设置开机自启。
 - 程序启动时查询，收起后保持后台刷新。默认每 5 分钟，设置可切换 1、5、10 或 15 分钟。距本轮开始满 1 分钟再打开弹窗会补查，返回的重置时间早于下次轮询时会提前查询。休眠期间无法查询，恢复后检查是否到期。查询不重叠，耗时过长时等待本轮结束。

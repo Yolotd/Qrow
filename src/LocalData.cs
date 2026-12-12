@@ -53,6 +53,19 @@ internal static class LocalData {
     internal static void Save(string folder,string value){
         Write(folder,"appearance",value);
     }
+    internal static void SaveInstallDir(string store,string target){
+        if(target!=null){Validate(target);Write(store,"install-dir",target);return;}
+        var file=Path.Combine(store,"install-dir.dat");
+        Validate(file);File.Delete(file);
+    }
+    internal static string LoadInstallDir(string store){
+        var file=Path.Combine(store,"install-dir.dat");
+        Validate(file);
+        if(!File.Exists(file)||new FileInfo(file).Length>16384)return null;
+        var target=Decode("install-dir",File.ReadAllBytes(file));
+        Validate(target);
+        return File.Exists(Path.Combine(target,"Qrow.exe"))?target:null;
+    }
     static void Write(string folder,string name,string value){
         Prepare(folder);
         var file=Path.Combine(folder,name+".dat");
