@@ -15,6 +15,7 @@ foreach($dll in 'mscorlib','System','System.Core','System.Drawing','System.Windo
 $wv=@('/win32manifest:src/Qrow.manifest','src/TrayMenu.cs')
 $common+="/r:$fx\System.Security.dll"
 foreach($dll in 'WindowsBase','UIAutomationTypes','UIAutomationClient'){$wv+="/r:$fx\WPF\$dll.dll"}
+Copy-Item LICENSE "$dest\LICENSE.txt" -Force
 Copy-Item 'src\assets\LICENSE-Lobe.txt' $dest -Force
 Copy-Item 'build\webview\NOTICE.txt' "$dest\WebView2-NOTICE.txt" -Force
 foreach($dll in 'Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll'){
@@ -28,7 +29,7 @@ Copy-Item 'SECURITY.md' $dest -Force
 if(Test-Path 'build\webview\LICENSE.txt'){Copy-Item 'build\webview\LICENSE.txt' "$dest\WebView2-LICENSE.txt" -Force}
 $assets=@('/resource:build\panel.html,panel.html')
 foreach($pic in Get-ChildItem src/assets -Filter *.png){$assets+="/resource:$($pic.FullName),$($pic.Name)"}
-$base=@('src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs')
+$base=@('src/Version.cs','src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs')
 if($GlassProbe){
     $testDir="build\checks\glass"
     New-Item -ItemType Directory -Force -Path $testDir | Out-Null
@@ -54,7 +55,7 @@ if($LASTEXITCODE){throw 'Diagnostics build failed'}
 & ./build/Probe.exe
 if($LASTEXITCODE){throw 'Reader tests failed'}
 # Explicit allowlist excludes optional provider binaries, local preferences and account test output.
-$files=@('Qrow.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','providers.md','SECURITY.md')
+$files=@('Qrow.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','LICENSE.txt','providers.md','SECURITY.md')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipPath=Join-Path $PWD 'dist\Qrow-win-x64.zip'

@@ -30,7 +30,7 @@
 
 ## 正式发布前
 
-1. 仓库维护人选择并加入自有代码的 LICENSE，明确排除第三方代码、品牌标志和另有许可的材料。仅将仓库设为公开不会自动授予开源使用权，见 [GitHub 许可说明](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository)。
+1. Qrow 自有代码采用 [MIT](../LICENSE)。应用安装目录和便携包均保留 LICENSE.txt。另有许可的第三方材料和品牌标志按各自条款处理。
 2. 区分库代码许可、商标使用与服务条款。自有应用图标独立制作。平台名称和标志只用于识别服务，不宣称官方关系。公开宣传和公开包需逐项核对品牌规范，例如 [OpenAI](https://openai.com/brand/) 和 [GitHub](https://brand.github.com/foundations/logo)。未获覆盖的标志可换为中性文字标识。
 3. 不随包再分发第三方 CLI、登录数据、授权、截图或未审查的文件。安装器仅安装 Qrow。使用 Google 官方 CLI 需遵守[服务条款](https://antigravity.google/terms/)。仅用户授权后查询官方服务。服务商的 API 条款、接口稳定性和账户资格独立于客户端开源许可。
 4. 用 tools/test.ps1 和 tools/check-release.ps1 核验各发布件。源码和程序目录应当都能找到第三方声明。不要单独抽出 Qrow.exe、panel.html 或预览 HTML 作为分发包。安装包与测试 ZIP 内含完整应用及其声明。

@@ -325,7 +325,7 @@ internal static partial class Readers {
         object identity=null,sessions=null,limits=null;
         bool accountDone=false,listDone=false;
         var grace=new Stopwatch();
-        await w.WriteLineAsync("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"quota_win\",\"title\":\"AI Quota\",\"version\":\"0.1.0\"},\"capabilities\":{\"experimentalApi\":true}}}");
+        await w.WriteLineAsync("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"quota_win\",\"title\":\"AI Quota\",\"version\":\"1.0.0\"},\"capabilities\":{\"experimentalApi\":true}}}");
         await w.FlushAsync();
         for(int i=0;i<64;i++){
             var next=child.StandardOutput.ReadLineAsync();

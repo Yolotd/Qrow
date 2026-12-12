@@ -42,7 +42,7 @@ foreach($dir in 'vendor','node_modules/react','node_modules/react-dom','node_mod
     if(!$license -or !$notices.Contains($license)){throw "Missing full license for $dir"}
     if(Get-ChildItem -LiteralPath "src/ui/$dir" -Filter 'NOTICE*' -File){throw "Review new NOTICE for $dir"}
 }
-$files=@{'THIRD-PARTY-NOTICES.txt'='src/ui/THIRD-PARTY-NOTICES.txt';'LICENSE-Lobe.txt'='src/assets/LICENSE-Lobe.txt';'WebView2-LICENSE.txt'='build/webview/LICENSE.txt';'WebView2-NOTICE.txt'='build/webview/NOTICE.txt'}
+$files=@{'LICENSE.txt'='LICENSE';'THIRD-PARTY-NOTICES.txt'='src/ui/THIRD-PARTY-NOTICES.txt';'LICENSE-Lobe.txt'='src/assets/LICENSE-Lobe.txt';'WebView2-LICENSE.txt'='build/webview/LICENSE.txt';'WebView2-NOTICE.txt'='build/webview/NOTICE.txt'}
 $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path 'dist/Qrow-win-x64.zip').Path)
 try{
     foreach($file in $files.Keys){

@@ -1,6 +1,8 @@
-# Qrow · AI 额度 · Windows 11
+# Qrow 1.0
 
-Windows 11 x64 测试版。在任务栏天气右侧查看 AI 图标和用量，点击查看平台详情。点击「+N」打开总览，点弹窗外收起。在无法确定安全空位、全屏或任务栏自动隐藏时，可用托盘图标。
+在 Windows 11 x64 任务栏的天气旁查看 AI 额度和余额。点击平台图标查看详情，点击「+N」打开总览，点弹窗外收起。任务栏空间不足、应用全屏或任务栏自动隐藏时，也可以从系统托盘打开 Qrow。
+
+[支持的平台](#数据源和边界) · [隐私与安全](SECURITY.md) · [源码构建](#从源码构建) · [MIT 许可证](LICENSE)
 
 ## 安装与使用
 
@@ -50,4 +52,8 @@ npm.cmd ci --prefix src/ui --ignore-scripts --no-audit --no-fund
 - `src/` 存放原生宿主、平台适配、安装器、页面与资源。
 - `tools/` 和 `tests/` 存放构建脚本和测试。
 - [数据源与参考项目](docs/providers.md)记录取数方式和来源。[安全说明](SECURITY.md)说明隐私与反馈范围。
-- [开源准备清单](docs/release.md)列出发布门槛。项目当前未授予自有代码的开源许可，正式发布前需由维护人确定。第三方组件遵循各自许可，见 [Liquid Glass UI 与前端依赖](src/ui/THIRD-PARTY-NOTICES.txt) 和 [Lobe Icons](src/assets/LICENSE-Lobe.txt)。品牌图标仅用于识别对应服务。
+- [官网](website/README.md)和[交互原型](design/README.md)使用演示数据。[发布检查](docs/release.md)说明分发前的验证步骤。
+
+## 许可
+
+Qrow 自有代码按 [MIT](LICENSE) 分发。第三方组件遵循各自许可，见 [Liquid Glass UI 与前端依赖](src/ui/THIRD-PARTY-NOTICES.txt) 和 [Lobe Icons](src/assets/LICENSE-Lobe.txt)。平台名称与标志仅用于识别服务，MIT 许可不授予第三方商标权。

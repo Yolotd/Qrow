@@ -23,13 +23,18 @@ try{
 }finally{$tester.Dispose()}
 $z=[IO.Compression.ZipFile]::OpenRead((Resolve-Path dist/Qrow-win-x64.zip).Path)
 try {
-    $expected=@('Qrow.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','providers.md','SECURITY.md')
+    $expected=@('Qrow.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','LICENSE.txt','providers.md','SECURITY.md')
     if(Compare-Object $expected $z.Entries.FullName -CaseSensitive){throw 'Unexpected distribution content'}
 }finally{$z.Dispose()}
 $testDir=Join-Path $PWD 'build\checks\release'
 New-Item -ItemType Directory -Path $testDir -Force | Out-Null
 Expand-Archive dist/Qrow-win-x64.zip -DestinationPath $testDir -Force
 $app=Join-Path $testDir 'Qrow.exe'
+foreach($binary in $app,'dist/Qrow-Setup.exe'){
+    $info=(Get-Item -LiteralPath $binary).VersionInfo
+    if($info.ProductName -ne 'Qrow' -or $info.ProductVersion -ne '1.0' -or $info.FileVersion -ne '1.0.0.0'){throw "Unexpected version in $binary"}
+}
+if((Get-FileHash (Join-Path $testDir 'LICENSE.txt')).Hash -ne (Get-FileHash LICENSE).Hash){throw 'MIT license mismatch'}
 $exe=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($app))
 if($exe -match 'live\.png|detail\.png|check\.txt|build/checks/glass|--exercise'){throw 'Diagnostic strings in shipping app'}
 if([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($app)) -match 'CopyFromScreen|GlassProbe|StripProbe'){throw 'Desktop diagnostic code in shipping app'}

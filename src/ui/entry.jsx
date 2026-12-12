@@ -296,7 +296,7 @@ function App(){
      <Action onClick={()=>go('about')}>关于 <Icon n="next"/></Action>
      <div className="line"><Action data-act="refresh" onClick={refresh}>重新检测</Action><Action data-act="quit" onClick={()=>send('quit')}>退出程序</Action></div>
     </>}
-    {page==='about'&&<div className="about"><Mark/><h2>Qrow</h2><p>AI 额度 · Windows 11 测试版</p></div>}
+    {page==='about'&&<div className="about"><Mark/><h2>Qrow</h2><p>1.0 · Windows 11</p></div>}
    </div></div>
   </>
  }
