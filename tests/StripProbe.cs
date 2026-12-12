@@ -110,16 +110,18 @@ internal static class StripProbe {
         Console.WriteLine("Desktop window classification PASS");
         using(var strip=new Strip()){
             strip.scale=scale;
-            int width=strip.Fit(new System.Collections.Generic.List<Tuple<int,string>>{Tuple.Create(0,"—")},gap.Width);
-            strip.Bounds=new Rectangle(gap.X,gap.Y+(gap.Height-(int)(32*scale))/2,width,(int)(32*scale));
+            var entries=Enumerable.Range(0,8).Select(i=>Tuple.Create(i,"—")).ToList();
+            int width=strip.Fit(entries,gap.Width,gap.Height);
+            strip.Bounds=new Rectangle(gap.X,gap.Y,width,gap.Height);
             var foreground=Host.GetForegroundWindow();
             strip.Present();strip.Show();
             using(var frame=strip.Frame()){
-                if(frame.GetPixel(0,0).A!=0)return 8;
+                if(frame.GetPixel(0,0).A!=1)return 8;
                 int partial=0;
                 for(int x=0;x<frame.Width;x++)for(int y=0;y<frame.Height;y++){
                     var c=frame.GetPixel(x,y);
-                    if(c.A>0&&c.A<255)partial++;
+                    if(c.A>1&&c.A<255)partial++;
+                    if(c.A==0)return 16;
                     if(c.R>220&&c.G<40&&c.B>220)return 9;
                 }
                 if(partial<10)return 10;
@@ -130,10 +132,18 @@ internal static class StripProbe {
                 strip.KeepAboveTaskbar(bar);
                 strip.Refresh();Application.DoEvents();System.Threading.Thread.Sleep(90);
                 if(strip.BehindTaskbar(bar))return 5;
-                bool hit=false;
-                for(int x=strip.Left;x<strip.Right;x++)
-                    if(WindowFromPoint(new Point(x,strip.Top+strip.Height/2))==strip.Handle){hit=true;break;}
-                if(!hit)return 6;
+                if(i==0){
+                    int count=0;
+                    for(int slot=0;slot<strip.slots.Count;slot++){
+                        var box=strip.slots[slot];
+                        for(int x=box.Left;x<box.Right;x++)for(int y=0;y<strip.Height;y++){
+                            if(strip.Hit(new Point(x,y))!=strip.shown[slot].Item1)return 17;
+                            if(WindowFromPoint(new Point(strip.Left+x,strip.Top+y))!=strip.Handle)return 6;
+                            count++;
+                        }
+                    }
+                    Console.WriteLine("Full slot hit test PASS slots="+strip.slots.Count+" pixels="+count+" height="+strip.Height);
+                }
                 if(Host.GetForegroundWindow()!=foreground)return 7;
             }
             Console.WriteLine("PASS: recovered from behind taskbar 3 times with clickable pixels and no activation");

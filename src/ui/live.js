@@ -30,9 +30,7 @@ export const defaults={items:[],busy:true,time:0,used:false,dark:false,interval:
 export function payload(message){
  const data={...defaults,...message}
  data.items=data.items.map(p=>{
-  const mark=v=>p.pending?{...v,pending:true}:v
-  const alternate=p.alternate&&{...p.alternate,rows:(p.alternate.rows||[]).map(mark)}
-  return {...p,alternate,rows:(p.rows||[]).map(mark),balances:(p.balances||[]).filter(b=>['CNY','USD'].includes(b.currency)&&/^-?\d+(\.\d+)?$/.test(b.amount)).map(mark)}
+  return {...p,rows:p.rows||[],balances:(p.balances||[]).filter(b=>['CNY','USD'].includes(b.currency)&&/^-?\d+(\.\d+)?$/.test(b.amount))}
  })
  return data
 }

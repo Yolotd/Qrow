@@ -153,20 +153,20 @@ internal sealed class Strip:Form {
         if(m.Msg==0x21){m.Result=new IntPtr(3);return;}
         base.WndProc(ref m);
     }
-    internal int Fit(List<Tuple<int,string>> items,int available){
+    internal int Fit(List<Tuple<int,string>> items,int available,int height){
         slots.Clear();shown.Clear();
         int x=0,extra=(int)Math.Ceiling(40*scale);
         using(var font=new Font("Segoe UI",14*scale,FontStyle.Bold,GraphicsUnit.Pixel)){
             for(int i=0;i<items.Count;i++){
-                int size=Math.Max((int)Math.Ceiling(74*scale),TextRenderer.MeasureText(items[i].Item2,font,Size.Empty,TextFormatFlags.NoPadding).Width+(int)(29*scale));
+                int size=Math.Max((int)Math.Ceiling(74*scale),TextRenderer.MeasureText(items[i].Item2,font,Size.Empty,TextFormatFlags.NoPadding).Width+(int)(34*scale));
                 if(i>=5||x+size+(i<items.Count-1?extra:0)>available){
                     if(x+extra<=available){
-                        slots.Add(new Rectangle(x,0,extra,(int)(32*scale)));
+                        slots.Add(new Rectangle(x,0,extra,height));
                         shown.Add(Tuple.Create(-1,"+"+(items.Count-i)));x+=extra;
                     }
                     break;
                 }
-                slots.Add(new Rectangle(x,0,size,(int)(32*scale)));shown.Add(items[i]);x+=size;
+                slots.Add(new Rectangle(x,0,size,height));shown.Add(items[i]);x+=size;
             }
         }
         return x;
@@ -233,13 +233,15 @@ internal sealed class Strip:Form {
         using(var format=new StringFormat(StringFormat.GenericTypographic){LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap})
         using(var text=new SolidBrush(night?Color.White:Color.FromArgb(25,39,58)))
         using(var link=new SolidBrush(night?Color.LightSkyBlue:Color.FromArgb(0,86,183))){
-            g.Clear(Color.Transparent);
+            // Alpha zero passes the click to Explorer. One alpha step keeps
+            // every pixel in each slot interactive without a visible button.
+            g.Clear(Color.FromArgb(1,0,0,0));
             g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode=PixelOffsetMode.HighQuality;
             int size=(int)(21*scale);
             for(int i=0;i<shown.Count;i++){
-                int x=slots[i].X+3,slot=slots[i].Width;
+                int x=slots[i].X+(int)(6*scale),slot=slots[i].Width;
                 var item=shown[i];
                 if(item.Item1<0){
                     format.Alignment=StringAlignment.Center;
@@ -248,7 +250,7 @@ internal sealed class Strip:Form {
                 }
                 g.DrawImage(pics[item.Item1],x,(Height-size)/2,size,size);
                 format.Alignment=StringAlignment.Near;
-                g.DrawString(item.Item2,font,text,new RectangleF(x+size+3,0,slot-size-6,Height),format);
+                g.DrawString(item.Item2,font,text,new RectangleF(x+size+3,0,slot-size-3-(int)(6*scale),Height),format);
             }
         }
         return bitmap;
@@ -340,14 +342,14 @@ internal sealed partial class Popup:Form {
         BackColorChanged+=(s,e)=>web.BackColor=BackColor;
         Shown+=Start;
         Deactivate+=(s,e)=>{if(!Host.Check&&ready&&Visible&&!closing&&!authorizing)Collapse();};
-        stripForm.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Left)OpenPanel(stripForm.Hit(e.Location));};
+        stripForm.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Left&&stripForm.ClientRectangle.Contains(e.Location))OpenPanel(stripForm.Hit(e.Location));};
         tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Toggle();};
         menu=new TrayMenu(()=>dark,()=>OpenPanel(),RefreshData,Close);
         tray.ContextMenuStrip=menu;stripForm.ContextMenuStrip=menu;
         tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Icon=tray.Icon;tray.Text="Qrow · AI 额度";tray.Visible=!Host.Check;
         timer.Tick+=(s,e)=>{
-            CheckRefresh(false);
+            CheckRefresh();
             if(Host.Check&&uptime.Elapsed.TotalSeconds>135){Fail("timeout");return;}
             LayoutStrip();
         };
@@ -361,6 +363,10 @@ internal sealed partial class Popup:Form {
         try{
             var folder=Path.Combine(LocalData.Folder,Host.Check?"Checks":"WebView2");
             LocalData.Prepare(folder);
+#if !GLASS_PROBE
+            // Start local detection and the initial read alongside WebView2.
+            RefreshData();
+#endif
             var options=new CoreWebView2EnvironmentOptions{
                 ExclusiveUserDataFolderAccess=true,IsCustomCrashReportingEnabled=true,AreBrowserExtensionsEnabled=false
             };
@@ -406,7 +412,7 @@ internal sealed partial class Popup:Form {
             at=Readers.Now;
 #else
             if(!Host.Check)watch=new TaskbarWatch(this,SyncTaskbar);
-            RefreshData();timer.Start();
+            timer.Start();
 #endif
             using(var r=new StreamReader(Host.Resource("panel.html")))core.NavigateToString(r.ReadToEnd());
         }catch(Exception e){if(!closing)Fail("WebView "+e.GetType().Name);}
@@ -440,7 +446,7 @@ internal sealed partial class Popup:Form {
             case "ready":
                 ready=true;Host.Log("readyMs="+uptime.ElapsedMilliseconds);Sync();
                 Backdrop.Apply(this,dark);
-                if(!Host.Check){Place();Activate();}else{ResizeCheck();TryTest();}
+                if(!Host.Check){Place();Activate();LayoutStrip();}else{ResizeCheck();TryTest();}
                 break;
             case "hide":Collapse();break;
             case "refresh":RefreshData();break;
@@ -483,28 +489,38 @@ internal sealed partial class Popup:Form {
     }
     void Send(object data){if(ready&&!closing)web.CoreWebView2.PostWebMessageAsJson(Readers.Json(data));}
     void Sync(){Send(new{items,busy,time=at,used,dark,width,motion,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed=missing.Any(id=>!hidden.Contains(id))});}
-    void CheckRefresh(bool opening){
+    void CheckRefresh(){
         if(busy||closing||authorizing)return;
         var now=Readers.Now;
         if(now<started)refreshAfter=0;
-        if(now>=refreshAfter&&RefreshPolicy.Due(now,started,next,opening))RefreshData();
-        else if(items.Length>1&&GoogleFlight.CanPrepare(now,started,next,interval,items[1]))
-            googleFlight.Prepare(now,()=>Readers.GoogleQuota(new Detection()));
+        if(now>=refreshAfter&&RefreshPolicy.Due(now,started,next))RefreshData();
+        else if(items.Length>1&&GoogleFlight.CanPrepare(now,started,next,interval,items[1])){
+            var task=googleFlight.Prepare(now,()=>Readers.GoogleQuota(new Detection()));
+            if(task!=null)PublishPrepared(task,generation);
+        }
+    }
+    async void PublishPrepared(Task<Provider> task,int round){
+        Provider ag;
+        try{ag=await task;}catch{return;}
+        if(closing||round!=generation||items.Length<2||!ag.HasValue()||ag.rows.Any(r=>r.reset<=Readers.Now))return;
+        items[1]=ag;missing.Remove(1);
+        next=RefreshPolicy.Next(started,interval,items);
+        Sync();LayoutStrip();
     }
     async void RefreshData(){
         if(busy||closing||authorizing)return;
         if(Readers.Now<refreshAfter){Send(new{kind="cooldown",seconds=refreshAfter-Readers.Now});return;}
         var round=++generation;
         busy=true;started=Readers.Now;refreshAfter=started+12;
-        var previous=items;
-        foreach(var p in previous)p.pending=true;
+        var previous=items=items.Select(p=>p.PendingCopy()).ToArray();
         Sync();LayoutStrip();
         try{
             var progress=new Progress<Provider[]>(partial=>{
                 if(closing||round!=generation||!busy)return;
-                if(items.Length==0)Host.Log("firstProviderMs="+uptime.ElapsedMilliseconds);
+                if(items.Length==0)Host.Log("firstDetectionMs="+uptime.ElapsedMilliseconds);
+                if(!items.Any(p=>p.HasValue())&&partial.Any(p=>p.HasValue()))Host.Log("firstProviderMs="+uptime.ElapsedMilliseconds);
                 bool googleOnly=partial[1].pending&&partial.All(p=>p.id==1||!p.pending);
-                foreach(var p in previous)if(partial[p.id].pending)partial[p.id]=p;
+                foreach(var p in previous)partial[p.id]=RefreshPolicy.Merge(p,partial[p.id]);
                 items=partial;
                 if(googleOnly){
                     // Release refresh for all other services. A later round joins
@@ -517,10 +533,20 @@ internal sealed partial class Popup:Form {
             });
             var result=await Task.Run(()=>Readers.Collect(progress,googleFlight));
             if(closing||round!=generation)return;
-            foreach(var p in previous)if(p.HasValue())missing.Add(p.id);
-            foreach(var p in result)if(p.HasValue())missing.Remove(p.id);
+            foreach(var p in previous){
+                if(p.HasValue())missing.Add(p.id);
+                result[p.id]=RefreshPolicy.Merge(p,result[p.id]);
+            }
+            foreach(var p in result)if(p.HasValue()&&!p.stale)missing.Remove(p.id);
             items=result;at=Readers.Now;
-        }catch(Exception e){if(round!=generation)return;Host.Log("Collect "+e.GetType().Name);items=new Provider[0];at=0;}
+        }catch(Exception e){
+            if(round!=generation)return;
+            Host.Log("Collect "+e.GetType().Name);
+            foreach(var p in items)if(p.pending){
+                p.pending=false;
+                if(p.HasValue()){p.stale=true;missing.Add(p.id);}
+            }
+        }
         finally{if(round==generation){busy=false;next=RefreshPolicy.Next(started,interval,items);}}
         if(!closing){Sync();LayoutStrip();TryTest();}
     }
@@ -528,7 +554,6 @@ internal sealed partial class Popup:Form {
     void Collapse(){Hide();Send(new{kind="hide"});}
     void OpenPanel(int id=-1){
         if(!ready)return;
-        CheckRefresh(true);
         Place();Show();Activate();Host.SetForegroundWindow(Handle);Send(new{kind="open",id});
     }
     void Place(){
@@ -565,7 +590,7 @@ internal sealed partial class Popup:Form {
         stripForm.Reveal(bar);
     }
     async void LayoutStrip(){
-        if(placing||closing)return;
+        if(placing||closing||!ready)return;
         placing=true;
         try{
             var bar=Host.FindWindow("Shell_TrayWnd",null);
@@ -591,21 +616,22 @@ internal sealed partial class Popup:Form {
             var list=new List<Tuple<int,string>>();
             foreach(var p in items){
                 if(hidden.Contains(p.id))continue;
-                if(p.pending&&p.HasValue()){list.Add(Tuple.Create(p.id,"—"));continue;}
+                if(p.starting&&p.pending&&!p.HasValue()){list.Add(Tuple.Create(p.id,"…"));continue;}
+                string prior=p.stale?"≈":"";
                 if(p.balances.Count>0){
                     var amount=String.Join(" / ",p.balances.Select(bal=>(bal.currency=="CNY"?"¥":"$")+bal.amount));
-                    list.Add(Tuple.Create(p.id,amount));continue;
+                    list.Add(Tuple.Create(p.id,prior+amount));continue;
                 }
                 var b=p.Primary();
                 if(b==null)continue;
-                string value=b.reset<=Readers.Now?"—":Math.Round(used?100-b.left:b.left,MidpointRounding.AwayFromZero)+"%";
+                string value=b.reset<=Readers.Now?"—":prior+Math.Round(used?100-b.left:b.left,MidpointRounding.AwayFromZero)+"%";
                 list.Add(Tuple.Create(p.id,value));
             }
             stripForm.scale=scale;
-            int stripWidth=stripForm.Fit(list,gap.Width);
+            int stripWidth=stripForm.Fit(list,gap.Width,gap.Height);
             if(stripWidth==0||Host.Check||!visibleStrip){stripReady=false;stripForm.Hide();return;}
             stripForm.night=(int?)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme",1)==0;
-            stripForm.Bounds=new Rectangle(gap.Left,gap.Top+(gap.Height-(int)(32*scale))/2,stripWidth,(int)(32*scale));
+            stripForm.Bounds=new Rectangle(gap.Left,gap.Top,stripWidth,gap.Height);
             stripForm.Present();stripReady=true;
             SyncTaskbar();
         }catch{if(!closing){stripReady=false;stripForm.Hide();}}finally{placing=false;}

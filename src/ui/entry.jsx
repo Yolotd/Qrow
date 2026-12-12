@@ -45,15 +45,16 @@ function Value({r,used,now}){
  return <strong className={'value'+(value!=null&&r.left<=20?' low':'')}>{value==null?'—':<>{value}<em>%</em></>}</strong>
 }
 function Balances({p}){
+ if(p.starting&&p.pending)return <small>读取中…</small>
  return <span className="balances">{p.balances.map(b=><strong className="balance" key={b.currency}>{money(b)}</strong>)}</span>
 }
 function Summary({p,used,now,view}){
  const r=primary(p)
  const extra=r&&p.rows.find(b=>b.group===r.group&&b.period!==r.period)
  const secondary=extra&&amount(extra,used,now)
- const subtitle=r?(r.group!==p.name?r.group:''):'API 余额'
+ const subtitle=r?(r.group!==p.name?r.group:''):p.starting?'':'API 余额'
  return <button className={'summary item'+(!r?' monetary':'')} data-act={'windows:'+p.id} onClick={view} title={'查看 '+p.name+' 的'+(r?'全部额度':'余额')}>
-  <span className="label"><Logo id={p.id}/><b>{p.name}</b><small title={p.account||undefined}>{[p.plan||subtitle,p.account].filter(Boolean).join(' · ')}</small></span>
+  <span className="label"><Logo id={p.id}/><b>{p.name}</b><small title={p.account||undefined}>{p.stale?'上次 '+stamp(p.updatedAt):[p.plan||subtitle,p.account].filter(Boolean).join(' · ')}</small></span>
   {r?<span className="primary"><span className="period">{r.period}</span><Value {...{r,used,now}}/></span>:<Balances p={p}/>}<Icon n="next"/>
   {r&&<>
    <Rail {...{r,used,now}}/>
@@ -178,7 +179,7 @@ function App(){
  const cooldownTimer=useRef(null)
  const lastHeight=useRef(0)
  const {items,busy,time,used,dark,interval,strip,width,motion,hidden}=data
- const visible=items.filter(q=>connected(q)&&!hidden.includes(q.id))
+ const visible=items.filter(q=>(connected(q)||q.starting&&q.pending)&&!hidden.includes(q.id))
  useLayoutEffect(()=>{if(visible.length<2)setMenu(false)},[visible.length])
  const p=items.find(q=>q.id===active)
  const go=value=>{setMenu(false);setPage(value)}
@@ -186,7 +187,7 @@ function App(){
  const back=()=>{if(page==='home')send('hide');else go(page==='info'?'all':'home')}
  const waitingForGoogle=!busy&&items[1]?.pending&&!hidden.includes(1)
  const status=cooldown||(busy?'正在刷新…':waitingForGoogle?'AG 刷新中':data.failed?'部分读取失败':time?(items.some(connected)?stamp(time)+' 更新':'未读到额度'):'暂未更新')
- const detailStatus=cooldown||(p?.pending?'正在刷新…':p?.updatedAt?stamp(p.updatedAt)+' 更新':status)
+ const detailStatus=cooldown||(p?.stale?'上次 '+stamp(p.updatedAt):p?.updatedAt?stamp(p.updatedAt)+(p.pending?' · 刷新中':' 更新'):status)
  function pref(key,value){
   setData(old=>({...old,[key]:value}))
   send(key+':'+Number(value))

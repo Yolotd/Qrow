@@ -40,6 +40,13 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  await inject(payload);
  await page.waitForSelector('.quota-shell[data-glass-ready]',{timeout:13000});
  await sent('ready');
+ await inject({...payload,busy:true,items:items.map(p=>p.id===1?{...p,rows:[],starting:true,pending:true}:p)});
+ assert.match(await el('windows:1').innerText(),/读取中/);
+ assert.equal(await el('windows:1').locator('.value').count(),0);
+ await click('windows:1');await inject(payload);
+ assert.equal(await page.locator('.periodrow .value').first().textContent(),'90%');
+ await click('home');
+ assert.equal(await page.evaluate(()=>messages.filter(x=>x==='refresh').length),0);
  const solo={...payload,items:items.map((q,i)=>i?{...q,rows:[],balances:[]}:q)};
  await inject(solo);await click('windows:0');
  assert.equal(await page.locator('.stage').evaluate(el=>getComputedStyle(el).backgroundImage),'none');
@@ -78,8 +85,10 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  await inject(slow);assert.equal(await reading(),'76%');assert.match(await page.locator('footer').innerText(),/AG 刷新中/);
  await click('windows:0');assert.doesNotMatch(await page.locator('.intro').innerText(),/刷新中/);await click('home');
  await inject({...payload,busy:true,items:withLeft(100).items.map(p=>({...p,pending:true}))});
- assert.equal(await reading(),'—');assert.doesNotMatch(await el('windows:7').innerText(),/12\.30/);
- assert.equal(await page.locator('.rail').count(),0);
+ assert.equal(await reading(),'100%');assert.match(await el('windows:7').innerText(),/12\.30/);
+ assert.equal(await page.locator('.rail').count(),3);
+ await inject({...payload,failed:true,items:items.map(p=>({...p,stale:true,updatedAt:payload.time-10}))});
+ assert.match(await el('windows:0').innerText(),/上次/);assert.equal(await reading(),'85%');
  await inject(withLeft(0));assert.equal(await reading(),'0%');
  await inject({...payload,failed:true,items:items.map((p,i)=>i?p:{...p,rows:[]})});
  assert.equal(await el('windows:0').count(),0);assert.match(await page.locator('footer').innerText(),/读取失败/);

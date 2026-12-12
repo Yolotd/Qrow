@@ -23,6 +23,17 @@ internal sealed class RegionStatus {
 internal sealed class Balance { public string currency,amount; }
 internal sealed class Provider {
     public bool pending;
+    public bool starting;
+    internal Provider PendingCopy(){
+        var copy=(Provider)MemberwiseClone();
+        copy.pending=true;return copy;
+    }
+    public bool stale;
+    internal Provider LastSuccessful(string error){
+        var copy=(Provider)MemberwiseClone();
+        copy.note=error;copy.pending=false;copy.stale=true;
+        return copy;
+    }
     public long updatedAt;
     public string account="";
     internal int sessionCount=-1;
@@ -60,11 +71,11 @@ internal sealed class GoogleFlight {
         return ag!=null&&ag.HasValue()&&!ag.pending&&next==started+minutes*60&&
             now>=next-lead&&now<next&&!ag.rows.Any(r=>r.reset!=null&&r.reset<=next);
     }
-    internal void Prepare(long now,Func<Task<Provider>> read){
+    internal Task<Provider> Prepare(long now,Func<Task<Provider>> read){
         lock(gate){
-            if(preparedAt!=0||running!=null&&!running.IsCompleted)return;
+            if(preparedAt!=0||running!=null&&!running.IsCompleted)return null;
             preparedAt=now;
-            running=Task.Run(read);
+            return running=Task.Run(read);
         }
     }
     internal Task<Provider> Start(Func<Task<Provider>> read,long now){
@@ -82,14 +93,25 @@ internal sealed class GoogleFlight {
     }
 }
 internal static class RefreshPolicy {
+    internal static Provider Merge(Provider previous,Provider current){
+        if(current.pending)return previous;
+        if(current.HasValue()||!previous.HasValue()||current.id!=previous.id)return current;
+        bool temporary=current.note==Readers.QueryFailure||current.note.Contains("超时")||
+            current.note.Contains("请求过于频繁")||current.note.Contains("额度服务返回异常");
+        if(!temporary||current.account!=""&&current.account!=previous.account||
+            current.plan!=""&&current.plan!=previous.plan)return current;
+        // Never mutate a provider still held by a running query or another
+        // progress message. Keep its original successful timestamp.
+        return previous.LastSuccessful(current.note);
+    }
     public static long Next(long started,int minutes,Provider[] items){
         long due=started+minutes*60;
         foreach(var p in items)foreach(var row in p.rows)
             if(row.reset>started&&row.reset<due)due=row.reset.Value;
         return due;
     }
-    public static bool Due(long now,long started,long next,bool opening=false){
-        return now<started||now>=next||(opening&&now-started>=60);
+    public static bool Due(long now,long started,long next){
+        return now<started||now>=next;
     }
 }
 internal static partial class Readers {
@@ -117,9 +139,21 @@ internal static partial class Readers {
         p.rows.Add(new Bucket{key=key,group=group,period=period,left=Math.Round(value.Value,2),reset=reset});
     }
     internal const string QueryFailure="查询失败，请检查网络和客户端登录状态";
+    internal const string RateLimited="请求过于频繁，请稍后刷新";
+    static readonly ConcurrentDictionary<string,long> blockedUntil=new ConcurrentDictionary<string,long>();
+    internal static long RetryDeadline(string value,long now){
+        if(int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out int seconds)&&seconds>0)return now+seconds;
+        if(DateTimeOffset.TryParse(value,CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var when)&&when.ToUnixTimeSeconds()>now)return when.ToUnixTimeSeconds();
+        return now+900;
+    }
+    static bool Paused(string source)=>blockedUntil.TryGetValue(source,out long until)&&Now<until;
+    static void Pause(string source,string header=null){
+        var until=RetryDeadline(header,Now);
+        blockedUntil.AddOrUpdate(source,until,(_,prior)=>Math.Max(prior,until));
+    }
     static string Error(string s){
         s=s.ToLowerInvariant();
-        if(s.Contains("429")||s.Contains("too many"))return "请求过于频繁，请稍后刷新";
+        if(s.Contains("429")||s.Contains("too many")||s.Contains("rate limit exceeded"))return RateLimited;
         if(s.Contains("unauth")||s.Contains("login")||s.Contains("sign in")||s.Contains("not logged")||s.Contains("401"))return "请先在官方客户端登录，再刷新";
         if(s.Contains("403")||s.Contains("forbidden"))return "当前账号无权查询，请检查授权";
         if(s.Contains("404")||s.Contains("not found"))return "未找到可用的订阅额度";
@@ -409,6 +443,8 @@ internal static partial class Readers {
     }
     static async Task Read(Provider p,string path,string args,Action<Provider,string> parse,string codexHome=null,int timeoutMs=25000){
         if(path==null)return;
+        string source="cli:"+p.id;
+        if(Paused(source)){p.note=RateLimited;return;}
         try{
             if(!LocalData.LocalPath(path))throw new InvalidDataException();
             using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
@@ -453,6 +489,7 @@ internal static partial class Readers {
             }
         }catch(InvalidDataException){p.note="组件校验失败，请重新获取官方组件";}
         catch(Exception){p.note="读取失败，请检查客户端版本及登录状态";}
+        finally{if(p.note==RateLimited)Pause(source);}
     }
     internal static async Task ReadCodex(Provider p,Detection d){
         if(d.Codex==null)return;
@@ -536,6 +573,10 @@ internal static partial class Readers {
             [6]=Task.Run(()=>Read(all[6],d.Grok,"usage --json",GrokUsage))
         };
         foreach(var p in all)if(!tasks.ContainsKey(p.id))preview[p.id]=p;
+        if(d.Agy!=null){
+            preview[1].starting=true;
+            progress?.Report(preview.ToArray());
+        }
         while(tasks.Count>0){
             await Task.WhenAny(tasks.Values);
             bool changed=false;

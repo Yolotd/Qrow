@@ -97,6 +97,7 @@ internal static partial class Readers {
     static async Task<Provider> QueryRegion(PlanRoute route,string key) {
         if(String.IsNullOrEmpty(key))return null;
         var p=new Provider(route.Id,"","",true);
+        if(Paused(route.Url)){p.note=RateLimited;return p;}
         try{
             if(key.Contains("\n")||key.Contains("\r")){p.note="套餐授权无效";return p;}
             var req=(HttpWebRequest)WebRequest.Create(route.Url);
@@ -115,6 +116,7 @@ internal static partial class Readers {
             }
         }catch(WebException e){
             using(var reply=e.Response as HttpWebResponse){
+                if(reply!=null&&(int)reply.StatusCode==429)Pause(route.Url,reply.Headers["Retry-After"]);
                 p.note=reply==null?"连接失败或超时":reply.StatusCode==HttpStatusCode.Unauthorized?"请检查对应地区的套餐授权":Error(((int)reply.StatusCode).ToString());
             }
         }catch{p.note="无法识别套餐响应";}
