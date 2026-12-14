@@ -14,9 +14,11 @@ using System.Web.Script.Serialization;
 
 namespace Quota {
 internal sealed class ReleaseInfo {
-    internal string Tag, Notes, Digest;
+    internal string Tag, Notes, Digest,Proof;
     internal long Size;
     internal string Url=>Updates.DownloadBase+Tag+"/Qrow-Setup.exe";
+    internal string SignedText=>"Qrow/update/1/"+Tag+"/"+Size.ToString(CultureInfo.InvariantCulture)+"/"+Digest.ToUpperInvariant();
+    internal string Record=>Tag+"|"+Size.ToString(CultureInfo.InvariantCulture)+"|"+Digest+"|"+Proof;
 }
 internal static class Updates {
     const string Latest="https://api.github.com/repos/Yolotd/Qrow/releases/latest";
@@ -54,9 +56,22 @@ internal static class Updates {
         if(a==null||a.state!="uploaded"||a.size<1||a.size>MaxInstaller||a.browser_download_url!=result.Url||
             !Regex.IsMatch(a.digest??"",@"\Asha256:[a-fA-F0-9]{64}\z"))throw new InvalidDataException();
         result.Size=a.size;result.Digest=a.digest.Substring(7);
+        var proof=Regex.Match(release.body??"",@"<!-- Qrow-Update ([A-Za-z0-9_-]{86}) -->");
+        if(proof.Success){
+            result.Proof=proof.Groups[1].Value;
+            release.body=release.body.Replace(proof.Value,"");
+        }
         string notes=Regex.Replace(release.body??"",@"[\x00-\x08\x0B-\x1F\u202A-\u202E\u2066-\u2069]","").Trim();
         result.Notes=notes.Length>3000?notes.Substring(0,3000)+"…":notes;
         return result;
+    }
+    internal static ReleaseInfo Restore(string record,byte[] key=null){
+        var a=(record??"").Split('|');
+        if(a.Length!=4||ParseTag(a[0])==null||ParseTag(a[0])<=Current||
+           !long.TryParse(a[1],NumberStyles.None,CultureInfo.InvariantCulture,out var size)||size<1||size>MaxInstaller||
+           !Regex.IsMatch(a[2],@"\A[0-9a-fA-F]{64}\z"))return null;
+        var info=new ReleaseInfo{Tag=a[0],Size=size,Digest=a[2],Proof=a[3],Notes=""};
+        return Authority.Verify(info.SignedText,info.Proof,key)?info:null;
     }
     internal static bool TrustedRedirect(Uri url){
         return url!=null&&url.IsAbsoluteUri&&url.Scheme==Uri.UriSchemeHttps&&url.IsDefaultPort&&url.UserInfo==""&&
@@ -95,7 +110,9 @@ internal static class Updates {
     internal static async Task<ReleaseInfo> Check(){
         using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(15))){
             var bytes=await Fetch(Latest,0,cts.Token).ConfigureAwait(false);
-            return Parse(new UTF8Encoding(false,true).GetString(bytes),Current);
+            var result=Parse(new UTF8Encoding(false,true).GetString(bytes),Current);
+            if(result!=null&&Restore(result.Record)==null)throw new InvalidDataException();
+            return result;
         }
     }
     internal static void Verify(ReleaseInfo info,Stream file){

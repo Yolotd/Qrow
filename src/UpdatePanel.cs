@@ -9,18 +9,20 @@ using System.Windows.Forms;
 
 namespace Quota {
 internal sealed partial class Popup {
-    bool automaticUpdates=true,checkingUpdate;
-    long updateDue=Readers.Now+25,manualDue,cleanupDue=Readers.Now+25;
+    bool automaticUpdates=>membership.Official;
+    bool checkingUpdate;
+    long updateDue,manualDue,cleanupDue=Readers.Now+25;
     string lastNotice="",updateMessage="";
     ReleaseInfo available;
+    bool RequiredUpdate=>membership.Official&&available!=null;
     CancellationTokenSource download;
     object UpdateState()=>new{
         version=Updates.Display,tag=available?.Tag??"",notes=available?.Notes??"",
-        checking=checkingUpdate,downloading=download!=null,message=updateMessage
+        required=RequiredUpdate,checking=checkingUpdate,downloading=download!=null,message=updateMessage
     };
     void SendUpdate(){if(!closing)Send(new{kind="update",update=UpdateState()});}
     void CheckAutomaticUpdate(){
-        if(Host.Check||!ready||closing)return;
+        if(Host.Check||!ready||closing||!membership.Official)return;
         if(download==null&&Readers.Now>=cleanupDue){
             cleanupDue=Readers.Now+3600;
             _=Task.Run(()=>Updates.PruneDownloads(LocalData.Folder));
@@ -28,7 +30,7 @@ internal sealed partial class Popup {
         if(automaticUpdates&&Readers.Now>=updateDue)CheckUpdate(false);
     }
     async void CheckUpdate(bool manual){
-        if(Host.Check||closing||checkingUpdate||download!=null)return;
+        if(Host.Check||closing||checkingUpdate||download!=null||!membership.Official)return;
         if(Readers.Now<manualDue){if(manual)SendUpdate();return;}
         checkingUpdate=true;
         updateDue=Readers.Now+3600;manualDue=Readers.Now+60;
@@ -36,20 +38,25 @@ internal sealed partial class Popup {
         try{
             var result=await Task.Run(()=>Updates.Check());
             if(closing||(!automaticUpdates&&!manual))return;
+            if(result==null){if(!RequiredUpdate)updateMessage="已是最新版本";return;}
+            if(RequiredUpdate&&Updates.ParseTag(result.Tag)<Updates.ParseTag(available.Tag))return;
             available=result;
-            if(result==null)updateMessage="已是最新版本";
-            else if(!manual&&lastNotice!=result.Tag){
+            try{LocalData.Write(LocalData.Folder,"required-update",result.Record);}catch{updateMessage="本次偏好未保存";}
+            activeLogin?.Cancel();
+            stripForm.Hide();stripReady=false;
+            Sync();
+            if(!manual&&lastNotice!=result.Tag){
                 lastNotice=result.Tag;
                 tray.ShowBalloonTip(6000,"Qrow "+Updates.ParseTag(result.Tag).ToString(3),Locale.T("有新版本，点击查看更新内容"),ToolTipIcon.Info);
             }
         }catch(WebException ex){
             using(var response=ex.Response as HttpWebResponse){
-                if(response?.StatusCode==HttpStatusCode.NotFound){available=null;updateMessage="暂无发布版本";}
+                if(response?.StatusCode==HttpStatusCode.NotFound)updateMessage="暂无发布版本";
                 else if((int?)response?.StatusCode==429||response?.StatusCode==HttpStatusCode.Forbidden){
                     updateMessage="请稍后重试";manualDue=updateDue;
                 }else updateMessage="检查失败";
             }
-        }catch(InvalidDataException){updateMessage="发布包不可用";available=null;}
+        }catch(InvalidDataException){updateMessage="发布包不可用";}
         catch{updateMessage="检查失败";}
         finally{checkingUpdate=false;SendUpdate();}
     }
@@ -59,7 +66,7 @@ internal sealed partial class Popup {
     }
     async void InstallUpdate(string tag){
         var info=available;
-        if(Host.Check||closing||authorizing||info==null||info.Tag!=tag||checkingUpdate||download!=null)return;
+        if(Host.Check||closing||authorizing||!RequiredUpdate||info.Tag!=tag||checkingUpdate||download!=null||Updates.Restore(info.Record)==null)return;
         string file=null;
         bool accepted=false;
         download=new CancellationTokenSource();

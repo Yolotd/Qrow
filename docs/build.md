@@ -16,7 +16,7 @@ npm.cmd ci --prefix src/ui --ignore-scripts --no-audit --no-fund
 
 ## 安装版和便携版
 
-安装时可更改目录，默认勾选「创建桌面快捷方式」。安装版可在「设置 → 检查更新」中查看发布说明并确认安装。便携版请手动替换程序文件。
+安装时可更改目录，默认勾选「创建桌面快捷方式」。源码构建不接入官方更新。1.1 官方安装版通过发布签名验证更新，出现强制更新后需确认安装或退出。便携版请手动替换程序文件。升级 1.0 时请使用原 Windows 账户和原安装路径，便携版没有安装记录。
 
 两种方式均需 Windows 自带的 .NET Framework 4.8 和 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。运行主程序无需 Node.js 或 .NET SDK。
 

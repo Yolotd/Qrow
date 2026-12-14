@@ -12,6 +12,7 @@ import {host,send,regions,shortNames,connected,money,primary,stamp,amount,percen
 const grokLogin=p=>p.id===6&&p.note==='需登录 Grok CLI'&&!p.pending
 const accounts=p=>[p,p.alternate,...(p.extraAccounts||[])].filter(Boolean)
 function deviceStatus(p){
+ if(p.switchable)return ''
  const count=accounts(p).filter(a=>a.note!=='重复登录').length
  const a=shown(p)
  if(p.id===2&&!p.unavailable&&!connected(a)){
@@ -195,7 +196,7 @@ function Profiles({p,used,now,busy}){
   <OtherAccounts p={p}/>
  </>
 }
-function Connect({p,rescan,used,now,busy,add,loginBlocked}){
+function Connect({p,rescan,used,now,busy,add,loginBlocked,limited,join}){
  const routes=regions[p.id]
  const state=!connected(p)&&['未登录','未订阅','套餐未知','登录已过期','无查询权限','未安装','未连接','暂无额度数据','未获取到额度','未提供额度','未提供余额','已登录','仅历史账号','未安装额度查询组件','不限量'].includes(p.note)?p.note:''
  return <div className="connection">
@@ -206,7 +207,7 @@ function Connect({p,rescan,used,now,busy,add,loginBlocked}){
   {p.regions?.map(r=><p key={r.label}>{[r.label,r.plan!==p.plan&&r.plan,r.connected?'已连接':r.note||'未连接'].filter(Boolean).map(t).join(' · ')}</p>)}
   {routes?<><div className="portals">
    {routes.map(([id,label])=><Action key={id} data-act={'region:'+id} onClick={()=>send('region:'+id)}>{t(label)} ↗</Action>)}
-   <Action className="accent" data-act={'authorize:'+p.id} onClick={()=>send('authorize:'+p.id)}>{t('本机授权')}</Action>
+   <Action className="accent" data-act={'authorize:'+p.id} onClick={()=>limited&&!p.hasLocal&&!connected(p)?join():send('authorize:'+p.id)}>{t(limited&&!p.hasLocal&&!connected(p)?'添加账号':'本机授权')}</Action>
   </div></>:
   p.action&&(!p.detected||p.note?.includes('未安装')||p.note==='未连接')&&<Action className="accent" data-act={'link:'+p.id} onClick={()=>send('link:'+p.id)}>{t('官方安装指引 ↗')}</Action>}
   {[2,6].includes(p.id)&&!connected(p)&&<Action data-act="usagePage" onClick={()=>send('usagePage:'+p.id)}>{t('官方用量 ↗')}</Action>}
@@ -315,9 +316,44 @@ function Dock(){
   </div></div>
  </div>
 }
+function MemberView({member}){
+ const [code,setCode]=useState('')
+ const [clock,setClock]=useState(nowSeconds)
+ useEffect(()=>{
+  if(member.full||!member.deadline)return
+  const timer=setInterval(()=>setClock(nowSeconds()),1000)
+  return()=>clearInterval(timer)
+ },[member.deadline,member.full])
+ const left=Math.max(0,(member.deadline||0)-clock)
+ const remaining=[Math.floor(left/3600),Math.floor(left/60)%60,left%60].map(n=>String(n).padStart(2,'0')).join(':')
+ return <section className="membership">
+  <div className="pass">
+   <div className="passHead"><Mark/>Qrow <b>{t(member.official?'永久会员':tier(member))}</b></div>
+   {member.official&&!member.full&&<div className="offer"><strong>¥{left?6:10}</strong> {t('一次买断')}
+    {!!left&&<small>{remaining}</small>}</div>}
+   <div>{t(member.official?'多平台 · 多账号':'同时显示 1 个 AI')}</div>
+   {member.official&&<small>{member.full?t('已激活')+' · '+t(tier(member)):t(left?'首装 48 小时内 ¥6，之后 ¥10':'一台电脑 · 永久使用')}</small>}
+  </div>
+  {member.official&&!member.full&&<>
+   <div className="benefits">{t('免费版')}<small>{t('同时显示 1 个 AI')}</small></div>
+   <div className="line"><b>{t('机器码')}</b><Action data-act="copyMachine" disabled={!member.device} onClick={()=>send('copyMachine')}>{t('复制')}</Action></div>
+   <code dir="ltr">{member.device||t('无法读取机器码')}</code>
+   <label>{t('激活码')}<input data-act="license" value={code} autoComplete="off" spellCheck={false} maxLength={128}
+    onChange={e=>setCode(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.closest('section').querySelector('[data-act=activate]').click()}}/></label>
+   <Action className="accent" data-act="activate" disabled={!member.device||!code.trim()} onClick={()=>send('activate:'+code.trim())}>{t('激活')}</Action>
+   <small>{t('一机一码。激活后不支持无理由退款，法定权利不受影响。')}</small>
+  </>}
+  {member.message&&<small role="status">{t(member.message)}</small>}
+ </section>
+}
+const tier=m=>m.full?(m.gift?'老用户永久免费':'永久会员'):m.official?'免费版':'自编译版'
 function App(){
  const [data,setData]=useState(defaults)
- const [page,setPage]=useState('home')
+ const [route,setPage]=useState('home')
+ const page=data.update?.required?'update':route
+ const member=data.member
+ const limited=member&&!member.full
+ const join=()=>go('membership')
  const [error,setError]=useState('')
  const trail=useRef([])
  const positions=useRef(new Map())
@@ -338,7 +374,7 @@ function App(){
  const locale=useLanguagePreference(language,data.systemLanguage)
  useLayoutEffect(()=>{document.documentElement.lang=locale;document.title='Qrow · '+t('AI 额度')},[locale])
  const overview=items.map(shown)
- const visible=overview.filter(q=>(q.unavailable||connected(q)||q.starting&&q.pending)&&!hidden.includes(q.id))
+ const visible=overview.filter(q=>(q.unavailable||connected(q)||q.starting&&q.pending)&&!hidden.includes(q.id)).slice(0,limited?1:undefined)
  useLayoutEffect(()=>{if(visible.length<2)setMenu(false)},[visible.length])
  const p=(page==='detail'?overview:items).find(q=>q.id===active)
  const canView=!!p&&!p.unavailable&&visible.some(q=>q.id===active)
@@ -351,6 +387,7 @@ function App(){
   navigate(value)
  }
  function back(){
+  if(update.required)return send('hide')
   if(page==='home')return send('hide')
   const previous=trail.current.pop()
   if(previous)setActive(previous.active)
@@ -358,6 +395,7 @@ function App(){
  }
  const requiresLogin=q=>grokLogin(q)||q.independent||q.id===0
  function add(q){
+  if(limited)return join()
   if(waiting&&requiresLogin(q))return
   if(requiresLogin(q)){setActive(q.id);go('confirmLogin')}
   else if(regions[q.id])send('authorize:'+q.id)
@@ -374,6 +412,7 @@ function App(){
   send(key+':'+Number(value))
  }
  function toggle(id){
+  if(limited){if(hidden.includes(id))send('visible:'+id+':1');return}
   const show=hidden.includes(id)
   setData(old=>({...old,hidden:show?old.hidden.filter(v=>v!==id):[...old.hidden,id]}))
   send('visible:'+id+':'+Number(show))
@@ -486,7 +525,7 @@ function App(){
  const loginPlatform=items.find(q=>q.id===loginId)
  const loginStatus=login&&<div className="line loginStatus"><span role="status">{[loginPlatform?.name,login].filter(Boolean).map(t).join(' · ')}</span>{waiting&&loginPlatform&&<Action data-act="cancelLogin" onClick={()=>send('cancelLogin:'+loginId)}>{t('取消登录')}</Action>}</div>
  const empty=<div className="empty">{t(busy||waitingForGoogle?'正在读取本机额度…':'暂无可显示的额度')}<small>{t(busy||waitingForGoogle?'':'我的 AI · 连接状态')}</small></div>
- const title={all:'我的 AI',settings:'显示设置',about:'关于',info:p?.name,update:'版本更新',add:'添加账号',confirmLogin:p?.id===6?'登录 Grok':t('添加账号')+' · '+t(p?.name)}
+ const title={membership:'会员',all:'我的 AI',settings:'显示设置',about:'关于',info:p?.name,update:update.required?'需要更新':'版本更新',add:'添加账号',confirmLogin:p?.id===6?'登录 Grok':t('添加账号')+' · '+t(p?.name)}
  const toolbar=<header><h1><Mark/>Qrow</h1>{update.tag&&<Tool action="update" icon="update" name={'更新至 '+update.tag} cl="newRelease" act={showUpdate}/>}{tabs}<Tool action="theme" icon={dark?'sun':'moon'} name="切换主题" act={()=>pref('dark',!dark)}/><Tool action="settings" icon="gear" name="显示设置" act={()=>go('settings')}/></header>
  function home(){
   return <>
@@ -499,9 +538,10 @@ function App(){
  }
  function other(){
   return <>
-   <header><Tool action="back" icon="back" name="返回" act={back}/><h1>{t(title[page])}</h1><Action data-act="home" onClick={()=>go('home')}>{t('完成')}</Action></header>
+   <header>{!update.required&&<Tool action="back" icon="back" name="返回" act={back}/>}<h1>{t(title[page])}</h1>{!update.required&&<Action data-act="home" onClick={()=>go('home')}>{t('完成')}</Action>}</header>
    <div key={page} className="scroll content"><div className="natural forms">
-    {page==='all'&&<>{waiting&&loginStatus}<Action data-act="add" onClick={()=>go('add')}>{t('添加账号')}<Icon n="next"/></Action></>}
+    {page==='membership'&&member&&<MemberView member={member}/>}
+    {page==='all'&&<>{waiting&&loginStatus}<Action data-act="add" onClick={()=>limited?join():go('add')}>{t('添加账号')}{limited&&<small>{t('会员')}</small>}<Icon n="next"/></Action></>}
     {page==='add'&&<>
      {loginStatus}
      {items.map(q=><Action key={q.id} data-act={'add:'+q.id} disabled={waiting&&requiresLogin(q)} onClick={()=>add(q)}><Logo id={q.id}/>{t(q.name)}<small>{t(grokLogin(q)?'登录 Grok':q.independent||q.id===0?'独立登录':regions[q.id]?'本机授权':'登录指引 ↗')}</small></Action>)}
@@ -519,27 +559,28 @@ function App(){
      {update.message&&<small role="status">{t(update.message)}</small>}
      <div className="line">
       {update.downloading?<Action disabled={update.message==='正在安装'} data-act="cancelUpdate" onClick={()=>send('cancelUpdate')}>{t('取消下载')}</Action>:<>
-       <Action data-act="dismissUpdate" onClick={back}>{t('取消')}</Action>
+       {update.required?<Action data-act="quit" onClick={()=>send('quit')}>{t('退出程序')}</Action>:<Action data-act="dismissUpdate" onClick={back}>{t('取消')}</Action>}
        {update.tag&&<Action className="accent" disabled={update.checking} data-act="installUpdate" onClick={()=>send('installUpdate:'+update.tag)}>{t('确认更新')}</Action>}
       </>}
      </div>
     </section>}
     {page==='all'&&(items.length?<>
      {items.map(q=><div className="device" key={q.id}>
-      <Action data-act={'info:'+q.id} onClick={()=>{setActive(q.id);go('info')}}><Logo id={q.id}/>
+      <Action data-act={'info:'+q.id} onClick={()=>{if(limited&&q.switchable)return toggle(q.id);setActive(q.id);go('info')}}><Logo id={q.id}/>
        <span className="providerName"><b>{t(q.name)}</b><small>{deviceStatus(q)}</small></span>
-       {!connected(q)&&<span className="tag">{t(regions[q.id]?q.plan?'查看账号':'连接':q.id===2&&q.authenticated?'查看账号':q.detected?'查看原因':'安装指引')}</span>}<Icon n="next"/>
+       {limited&&q.switchable?<span className="tag">{t('切换')}</span>:!connected(q)&&<span className="tag">{t(regions[q.id]?q.plan?'查看账号':'连接':q.id===2&&q.authenticated?'查看账号':q.detected?'查看原因':'安装指引')}</span>}<Icon n="next"/>
       </Action>
-      {connected(q)&&<Action className="visibility" data-act={'visible:'+q.id} aria-label={t('显示')+' '+t(q.name)} aria-pressed={!hidden.includes(q.id)} onClick={()=>toggle(q.id)}><Switch on={!hidden.includes(q.id)}/></Action>}
+      {connected(q)&&(limited?<span className="tag">{t('展示中')}</span>:<Action className="visibility" data-act={'visible:'+q.id} aria-label={t('显示')+' '+t(q.name)} aria-pressed={!hidden.includes(q.id)} onClick={()=>toggle(q.id)}><Switch on={!hidden.includes(q.id)}/></Action>)}
      </div>)}
     </>:empty)}
     {page==='info'&&p&&<>
      {canView&&connected(p)&&<Action onClick={()=>turn(p.id)}>{t('查看'+(p.id===7?'余额':p.credits&&!p.rows.length?'积分':'额度'))}<Icon n="next"/></Action>}
      {error&&<p role="alert">{t(error)}</p>}
      {p.id===loginId?loginStatus:waiting&&requiresLogin(p)&&loginPlatform&&<p role="status">{t(loginPlatform.name)} · {t(login)}</p>}
-     <Connect {...{p,rescan,used,now,busy:busy||items.some(q=>q.pending),add:()=>add(p),loginBlocked:waiting&&requiresLogin(p)}}/>
+     <Connect {...{p,rescan,used,now,limited,join,busy:busy||items.some(q=>q.pending),add:()=>add(p),loginBlocked:waiting&&requiresLogin(p)}}/>
     </>}
     {page==='settings'&&<>
+     {member&&<Action data-act="membership" onClick={join}>{t('会员')}<small>{member.full?t('已激活')+' · '+t(tier(member)):t(member.official?(locale==='zh-Hans'?'未激活':'未激活授权'):'自编译版')}</small><Icon n="next"/></Action>}
      <p>{t('弹窗宽度')}</p><Choices label="弹窗宽度" options={['自动','宽版','紧凑','窄版']} value={Math.max(0,widthValues.indexOf(width))} change={i=>pref('width',widthValues[i])}/>
      <label className="language"><span>{t('语言')}</span>
       <select aria-label={t('语言')} data-act="language" value={language} onChange={e=>{
@@ -555,8 +596,8 @@ function App(){
       <Action key={key} data-act={key} aria-pressed={on} onClick={()=>pref(key,!on)}>{t(label)}<Switch on={on}/></Action>)}
      <Action data-act="interval" onClick={()=>pref('interval',({1:5,5:10,10:15,15:1})[interval])}>{t('自动刷新')}<small>{t(interval+' 分钟')}</small></Action>
      <Action data-act="all" onClick={()=>go('all')}>{t('我的 AI')} <Icon n="next"/></Action>
-     <Action data-act="updates" aria-pressed={data.updates!==false} onClick={()=>pref('updates',data.updates===false)}>{t('自动检查更新')}<Switch on={data.updates!==false}/></Action>
-     <Action data-act="checkUpdate" disabled={update.checking} onClick={()=>update.tag?showUpdate():send('checkUpdate')}>{t('检查更新')}<small role="status">{t(update.checking?'正在检查…':update.tag||update.message||update.version)}</small></Action>
+     {!member&&<Action data-act="updates" aria-pressed={data.updates!==false} onClick={()=>pref('updates',data.updates===false)}>{t('自动检查更新')}<Switch on={data.updates!==false}/></Action>}
+     {member?.official!==false&&<Action data-act="checkUpdate" disabled={update.checking} onClick={()=>update.tag?showUpdate():send('checkUpdate')}>{t('检查更新')}<small role="status">{t(update.checking?'正在检查…':update.tag||update.message||update.version)}</small></Action>}
      <Action data-act="about" onClick={()=>go('about')}>{t('关于')} <Icon n="next"/></Action>
      <div className="line">{rescan}<Action data-act="quit" onClick={()=>send('quit')}>{t('退出程序')}</Action></div>
     </>}

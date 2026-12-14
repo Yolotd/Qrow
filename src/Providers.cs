@@ -52,7 +52,7 @@ internal sealed class Provider {
     internal bool skipped,partial,fromAlternate,profilesListed;
     public string entry=Guid.NewGuid().ToString("N");
     public string displayEntry="";
-    public bool pinned,unavailable;
+    public bool pinned,unavailable,switchable,hasLocal;
     public bool authenticated=>signedIn==true;
     public bool removable=>profileHome!="";
     public bool selectable=>ChoiceKey!=""&&HasValue()&&!stale;

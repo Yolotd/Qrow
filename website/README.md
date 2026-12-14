@@ -2,7 +2,7 @@
 
 [打开官网](https://yolotd.github.io/Qrow/)。主分支推送后，Windows 工作流先构建应用、校验分发包并运行面板和网站测试。通过后仅将 `website/public/` 部署到 GitHub Pages。拉取请求只运行测试。
 
-下载区的大小与 SHA-256 由构建时的安装器生成。下载后可在 PowerShell 运行 `Get-FileHash .\Qrow-Setup.exe -Algorithm SHA256` 核对。安装包未签名。
+正式部署使用 `./website/build.ps1 -Published` 下载并校验 GitHub 最新稳定版，1.0 校验固定摘要，后续版本验证独立的发布签名。普通本地构建和拉取请求仅测试源码构建产物。下载区的大小与 SHA-256 由对应安装器生成。下载后可在 PowerShell 运行 `Get-FileHash .\Qrow-Setup.exe -Algorithm SHA256` 核对。安装包未签名。
 
 在仓库中直接打开 `website/index.html` 可预览。示例账号、额度、余额、天气和时间均为演示数据。页面不读取账号，不加载外部资源，不含统计脚本。右上角的 [GitHub](https://github.com/Yolotd/Qrow) 链接只在点击后打开仓库。下载按钮使用本地构建的安装器。
 

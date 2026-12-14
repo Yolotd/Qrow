@@ -3,6 +3,7 @@ $dist=Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'
 $portable=Join-Path $dist 'Qrow-win-x64.zip'
 $installer=Join-Path $dist 'Qrow-Setup.exe'
 $expected=@('Qrow.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','LICENSE.txt','providers.md','SECURITY.md')
+if(Test-Path -LiteralPath (Join-Path $dist 'Qrow/Qrow.channel')){$expected+='Qrow.channel'}
 $archive=[IO.Compression.ZipFile]::OpenRead($portable)
 try {
     if(Compare-Object $expected $archive.Entries.FullName -CaseSensitive){throw 'Unexpected portable package contents'}

@@ -378,9 +378,20 @@ internal sealed class Setup:Form {
         }
     }
     static string Install(string target,string menu,string desk,bool createDesktop,string store){
-        InstallPayload(target,null,()=>LocalData.SaveInstallDir(store,target));
+        var record=PrepareMembership(target,store);
+        InstallPayload(target,null,()=>{record();LocalData.SaveInstallDir(store,target);});
         // Optional shell integrations are best-effort, only after commit.
         return Shortcuts(target,menu,desk,true,createDesktop);
+    }
+    static Action PrepareMembership(string target,string store){
+#if QROW_OFFICIAL && !SETUP_UPDATE_TEST
+        if(store==LocalData.Folder&&LocalData.ReadRecord(store,"first-install")==""){
+            bool legacy=Membership.Legacy(store,target);
+            var machine=legacy?Membership.ReadMachine():"";
+            return ()=>Membership.RecordInstall(store,legacy,machine,Readers.Now);
+        }
+#endif
+        return ()=>{};
     }
     static string Uninstall(string target,string menu,string desk){
         return UninstallPayload(target,menu,desk,null);
@@ -533,6 +544,7 @@ internal sealed class Setup:Form {
                 if(old.StartTime.ToUniversalTime().ToFileTimeUtc()!=time||!SameUser(old)||
                    !String.Equals(old.MainModule.FileName,exe,StringComparison.OrdinalIgnoreCase))return 33;
                 using(var ready=EventWaitHandle.OpenExisting(ReadyEvent(pid,time))){
+                    var record=PrepareMembership(target,LocalData.Folder);
                     bool done=InstallPayload(target,()=>{
                         if(old.HasExited||!ready.Set()||!old.WaitForExit(30000))return false;
                         stopped=true;
@@ -541,7 +553,7 @@ internal sealed class Setup:Form {
 #if SETUP_UPDATE_TEST
                         if(File.Exists(Path.Combine(testRoot,"fail")))throw new IOException();
 #endif
-                        StartInstalled(target);
+                        record();StartInstalled(target);
                     });
                     return done?0:35;
                 }

@@ -354,6 +354,9 @@ internal sealed partial class Popup:Form {
     IntPtr measuredHandle;
     float measuredScale;
     Provider[] items=new Provider[0];
+    Membership membership=new Membership(false,null,"");
+    bool Multi=>Host.Check||membership.Full;
+    int Single=>Multi?-1:membership.Single(items,hidden);
     AccountChoices choices=new AccountChoices();
     float ScaleFactor=>Math.Max(1,Host.GetDpiForWindow(Handle)/96f);
     string language="auto",trayLabel="AI 额度";
@@ -420,6 +423,14 @@ internal sealed partial class Popup:Form {
         try{
             var folder=Path.Combine(LocalData.Folder,Host.Check?"Checks":"WebView2");
             LocalData.Prepare(folder);
+#if QROW_OFFICIAL
+            if(!Host.Check&&Authority.Official(Application.ExecutablePath)){
+                membership=await Task.Run(()=>new Membership(true,LocalData.Folder,Membership.ReadMachine()));
+                if(closing)return;
+                try{available=Updates.Restore(LocalData.ReadRecord(LocalData.Folder,"required-update"));}catch{}
+            }
+#endif
+            if(!Host.Check&&!membership.Official)membership=new Membership(false,LocalData.Folder,"");
 #if !GLASS_PROBE
             // Start local detection and the initial read alongside WebView2.
             RefreshData();
@@ -515,7 +526,7 @@ internal sealed partial class Popup:Form {
                 if(a.Length!=2||!Locale.Use(a[1]))return;
                 language=a[1];Text="Qrow · "+Locale.T("AI 额度");TrayLabel(trayLabel);
                 break;
-            case "updates":automaticUpdates=a[1]=="1";break;
+            case "updates":return; // Ignore the optional-update preference from 1.0.
             case "used":used=a[1]=="1";break;
             case "dark":dark=a[1]=="1";if(ready)glassEnabled=Backdrop.Apply(this,dark,true);break;
             case "transparency":
@@ -529,6 +540,10 @@ internal sealed partial class Popup:Form {
             case "motion":motion=a[1]=="1";break;
             case "visible":
                 if(a.Length==3&&int.TryParse(a[1],out int id)&&id>=0&&id<=10){
+                    if(save&&!Multi){
+                        if(a[2]=="1")membership.Select(items,id);
+                        Sync();return;
+                    }
                     if(a[2]=="1")hidden.Remove(id);else if(a[2]=="0")hidden.Add(id);
                 }
                 break;
@@ -541,7 +556,7 @@ internal sealed partial class Popup:Form {
     SignIn.Attempt activeLogin;
     int activeLoginId=-1;
     async void StartLogin(int id){
-        if(Host.Check||!Visible||closing)return;
+        if(Host.Check||!Visible||closing||!Multi||RequiredUpdate)return;
         if(activeLogin!=null){Send(new{kind="login",id=activeLoginId,message="登录进行中",waiting=true});return;}
         if(id==6){
             if(!items.Any(p=>p.id==6&&!p.pending&&p.note=="需登录 Grok CLI")){
@@ -567,6 +582,7 @@ internal sealed partial class Popup:Form {
         }
     }
     async Task RefreshAccount(int id,bool reset=false){
+        if(RequiredUpdate)return;
         while(!closing&&accountReads.Contains(id))await Task.Delay(200);
         if(closing||!accountReads.Add(id))return;
         int index=Array.FindIndex(items,p=>p.id==id);
@@ -590,7 +606,7 @@ internal sealed partial class Popup:Form {
         }
     }
     async void AccountAction(string message){
-        if(Host.Check||!Visible||authorizing)return;
+        if(Host.Check||!Visible||authorizing||RequiredUpdate||(!Multi&&message.StartsWith("display:",StringComparison.Ordinal)))return;
         var parts=message.Split(':');
         if(parts.Length!=3||!int.TryParse(parts[1],out var id))return;
         var root=items.FirstOrDefault(p=>p.id==id);
@@ -615,6 +631,8 @@ internal sealed partial class Popup:Form {
             return;
         }
         if(closing||msg==null||msg.Length>160)return;
+        if(RequiredUpdate&&msg!="ready"&&msg!="hide"&&msg!="quit"&&msg!="checkUpdate"&&msg!="cancelUpdate"&&
+            !msg.StartsWith("installUpdate:",StringComparison.Ordinal)&&!msg.StartsWith("height:",StringComparison.Ordinal))return;
         switch(msg){
             case "focusMore":
                 if(dockReady&&docked&&Visible){
@@ -629,11 +647,21 @@ internal sealed partial class Popup:Form {
                 break;
             case "hide":Collapse();break;
             case "refresh":RefreshData();break;
+            case "copyMachine":
+                if(Visible&&membership.Official&&membership.Machine!=""){
+                    try{Clipboard.SetText(membership.Machine);membership.Message="机器码已复制";}
+                    catch{membership.Message="复制失败";}
+                    Sync();
+                }
+                break;
             case "checkUpdate":CheckUpdate(true);break;
             case "cancelUpdate":download?.Cancel();break;
             case "quit":Close();break;
             default:
-                if(msg=="cancelLogin:"+activeLoginId){if(Visible)activeLogin?.Cancel();}
+                if(msg.StartsWith("activate:",StringComparison.Ordinal)&&Visible&&!Host.Check&&membership.Official){
+                    membership.Activate(msg.Substring(9).Trim());Sync();LayoutStrip();
+                }
+                else if(msg=="cancelLogin:"+activeLoginId){if(Visible)activeLogin?.Cancel();}
                 else if(msg.StartsWith("display:",StringComparison.Ordinal)||msg.StartsWith("detach:",StringComparison.Ordinal))AccountAction(msg);
                 else if(msg.StartsWith("addAccount:",StringComparison.Ordinal)&&int.TryParse(msg.Substring(11),out int loginId))StartLogin(loginId);
                 else if(msg.StartsWith("installUpdate:",StringComparison.Ordinal))InstallUpdate(msg.Substring(14));
@@ -663,11 +691,11 @@ internal sealed partial class Popup:Form {
         }
     }
     async void Authorize(int id){
-        if(authorizing||closing||!Visible||accountReads.Count!=0||!items.Any(q=>q.id==id))return;
+        if(authorizing||closing||!Visible||RequiredUpdate||accountReads.Count!=0||!items.Any(q=>q.id==id))return;
         int[] changed;
         authorizing=true;
         try{
-            using(var dialog=new PlanDialog(id,dark)){
+            using(var dialog=new PlanDialog(id,dark,Multi)){
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return;
                 changed=dialog.ChangedPlatforms.ToArray();
             }
@@ -696,12 +724,15 @@ internal sealed partial class Popup:Form {
     }
     void Sync(){
         foreach(var root in items)choices.Apply(root);
-        var failed=items.Any(p=>!hidden.Contains(p.id)&&(p.unavailable||p.Display().stale||
+        var single=Single;
+        var shown=RequiredUpdate?new Provider[0]:Multi?items:membership.ForPanel(items,single);
+        var excluded=Multi?hidden.ToArray():items.Where(p=>p.id!=single).Select(p=>p.id).ToArray();
+        var failed=shown.Any(p=>!excluded.Contains(p.id)&&(p.unavailable||p.Display().stale||
             (missing.Contains(p.id)&&!p.Display().HasValue())));
-        Send(new{items,dockReady,busy=busy||accountReads.Count!=0,surfaceLimit=SurfaceLimit,language,systemLanguage=Locale.SystemCode,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=hidden.ToArray(),interval,strip=visibleStrip,failed});
+        Send(new{items=shown,member=Host.Check?null:membership.View(Readers.Now),dockReady,busy=busy||accountReads.Count!=0,surfaceLimit=SurfaceLimit,language,systemLanguage=Locale.SystemCode,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=excluded,interval,strip=visibleStrip,failed});
     }
     void CheckRefresh(){
-        if(busy||closing||authorizing||accountReads.Count!=0)return;
+        if(RequiredUpdate||busy||closing||authorizing||accountReads.Count!=0)return;
         var now=Readers.Now;
         if(now<started)refreshAfter=0;
         if(now>=refreshAfter&&RefreshPolicy.Due(now,started,next))RefreshData();
@@ -719,7 +750,7 @@ internal sealed partial class Popup:Form {
         Sync();LayoutStrip();
     }
     async void RefreshData(){
-        if(busy||closing||authorizing||accountReads.Count!=0)return;
+        if(RequiredUpdate||busy||closing||authorizing||accountReads.Count!=0)return;
         if(Readers.Now<refreshAfter){Send(new{kind="cooldown",seconds=refreshAfter-Readers.Now});return;}
         var round=++generation;
         replaced.Clear();
@@ -768,6 +799,7 @@ internal sealed partial class Popup:Form {
     void Collapse(){Hide();Send(new{kind="hide"});}
     void OpenPanel(int id=-1){
         if(!ready)return;
+        if(RequiredUpdate||!Multi&&id!=Single)id=-1;
         Place();Show();Activate();Host.SetForegroundWindow(Handle);Send(new{kind="open",id});
     }
     void Place(){
@@ -823,9 +855,11 @@ internal sealed partial class Popup:Form {
                 gap=result;geometry=Readers.Now+(!measured||gap.IsEmpty?1:5);
             }
             var list=new List<Tuple<int,string>>();
+            var single=Single;
+            if(RequiredUpdate){stripForm.Hide();stripReady=false;return;}
             foreach(var source in items){
                 var p=source.Display();
-                if(hidden.Contains(p.id))continue;
+                if(Multi?hidden.Contains(p.id):source.id!=single)continue;
                 if(source.unavailable){list.Add(Tuple.Create(p.id,"—"));continue;}
                 if(p.starting&&p.pending&&!p.HasValue()){list.Add(Tuple.Create(p.id,"…"));continue;}
                 string prior=p.stale?"≈":"";

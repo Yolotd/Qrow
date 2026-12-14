@@ -587,6 +587,42 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.equal(await page.locator('.quota-shell').evaluate(e=>getComputedStyle(e,'::after').animationName),'none');
  await inject({...payload,items:[]});assert.equal(await page.locator('.rail').count(),0);
  await page.keyboard.press('Escape');await sent('hide');
+ const free={official:true,full:false,device:'QH1-AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE',deadline:Math.floor(Date.now()/1000)+7200}
+ const stateOf=member=>({...payload,member,items:[many[0],{...many[1],rows:[],switchable:true}],hidden:[1],update:{version:'1.1'}})
+ await inject(stateOf(free));await inject({kind:'open'})
+ assert.equal(await page.locator('.summary').count(),1)
+ await click('all');await click('info:1');await sent('visible:1:1')
+ await click('add');assert.equal(await page.locator('.offer strong').textContent(),'¥6')
+ await click('copyMachine');await sent('copyMachine')
+ await el('license').fill('Q1.invalid');await click('activate');await sent('activate:Q1.invalid')
+ await inject(stateOf({...free,deadline:0,message:'激活码无效或不属于本机'}))
+ assert.equal(await page.locator('.offer strong').textContent(),'¥10')
+ assert.match(await page.locator('.membership').innerText(),/激活码无效/)
+ await click('home');await click('settings')
+ assert.match(await el('membership').innerText(),/未激活/)
+ assert.equal(await el('updates').count(),0)
+ for(const width of [260,336,410]){
+  await page.setViewportSize({width,height:620})
+  for(const language of ['zh-Hans','zh-Hant','en','ko','ja']){
+   await inject({...stateOf(free),language,dark:width===336});await check()
+   await click('membership');await check()
+   assert.ok(await page.locator('.membership').evaluate(e=>e.scrollWidth<=e.clientWidth+1))
+   await click('back')
+  }
+ }
+ await inject(stateOf({...free,full:true,gift:true}))
+ assert.match(await el('membership').innerText(),/已激活.*老用户永久免费/)
+ await click('membership');assert.equal(await el('activate').count(),0)
+ await click('back');await inject(stateOf({...free,full:true}))
+ assert.match(await el('membership').innerText(),/已激活.*永久会员/)
+ await inject(stateOf({official:false,full:false}))
+ assert.equal(await el('checkUpdate').count(),0)
+ await inject({...stateOf(free),update:{version:'1.1',required:true,tag:'v1.2'}})
+ assert.equal(await el('dismissUpdate').count(),0)
+ await page.keyboard.press('Escape');await inject({kind:'open',id:0})
+ assert.equal(await page.locator('.summary,nav,footer,[data-act=home]').count(),0)
+ await click('installUpdate');await sent('installUpdate:v1.2')
+ console.log('Membership UI PASS: lifetime gift, activation, offer, 5 locales, switch, source build, mandatory update')
  assert.deepEqual(external,[]);
  assert.deepEqual(errors,[]);console.log('Panel PASS: offline rendering, progressive results, auto periods, money, regions, visibility, settings, 260/320/336/410px, menu placement, 12 toggles, 10 reopen cycles, reduced motion, empty state');
  }catch(e){

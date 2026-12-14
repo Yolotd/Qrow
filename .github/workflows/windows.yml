@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  release:
+    types: [published]
 permissions:
   contents: read
 jobs:
@@ -30,18 +32,22 @@ jobs:
           if ($LASTEXITCODE) { throw 'Playwright install failed' }
           $env:NODE_PATH = Join-Path $PWD 'build/edge/node_modules'
           node tests/panel.cjs
-      - name: Build and test the website with this Windows installer
+      - name: Test website and keep source builds off the public download page
         shell: pwsh
         run: |
-          ./website/build.ps1
+          if ($env:GITHUB_EVENT_NAME -in 'push','release' -and $env:GITHUB_REPOSITORY -eq 'Yolotd/Qrow') {
+            ./website/build.ps1 -Published
+          } else {
+            ./website/build.ps1
+          }
           $env:NODE_PATH = Join-Path $PWD 'build/edge/node_modules'
           node website/check.cjs
       - uses: actions/upload-pages-artifact@v3
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.repository == 'Yolotd/Qrow' && (github.event_name == 'push' || github.event_name == 'release')
         with:
           path: website/public
   pages:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'Yolotd/Qrow' && (github.event_name == 'push' || github.event_name == 'release')
     needs: offline-tests
     runs-on: ubuntu-latest
     permissions:

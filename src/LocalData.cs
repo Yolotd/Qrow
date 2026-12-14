@@ -87,7 +87,14 @@ internal static class LocalData {
         if(new FileInfo(file).Length>4096)throw new InvalidDataException();
         return Decode(name,File.ReadAllBytes(file));
     }
-    static void Write(string folder,string name,string value,bool createOnly=false){
+    internal static string ReadRecord(string folder,string name){
+        string path=Path.Combine(folder,name+".dat");
+        Validate(path);
+        if(!File.Exists(path))return "";
+        if(new FileInfo(path).Length>16384)throw new InvalidDataException();
+        return Decode(name,File.ReadAllBytes(path));
+    }
+    internal static void Write(string folder,string name,string value,bool createOnly=false){
         Prepare(folder);
         var file=Path.Combine(folder,name+".dat");
         var temp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".tmp");

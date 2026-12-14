@@ -1,4 +1,4 @@
-param([switch]$SkipUi,[switch]$SetupPreview,[switch]$StripProbe,[switch]$GlassProbe)
+param([switch]$SkipUi,[switch]$SetupPreview,[switch]$StripProbe,[switch]$GlassProbe,[switch]$Official)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Set-Location -LiteralPath $root
@@ -32,6 +32,11 @@ $assets=@('/resource:build\panel.html,panel.html')
 foreach($pic in Get-ChildItem src/assets -Filter *.png){$assets+="/resource:$($pic.FullName),$($pic.Name)"}
 $base=@('src/Version.cs','src/Updates.cs','src/SignIn.cs','src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs','src/Locale.cs')
 $base+=@('src/SetupText.cs','src/DialogText.cs')
+$base+='src/Membership.cs'
+$common+="/r:$fx\System.Management.dll"
+$common+='/resource:src/issuer.pub,issuer.pub'
+$common+='/resource:src/release.pub,release.pub'
+if($Official){$common+='/define:QROW_OFFICIAL'}
 if($GlassProbe){
     $testDir="build\checks\glass"
     New-Item -ItemType Directory -Force -Path $testDir | Out-Null
@@ -45,6 +50,8 @@ if($StripProbe){
     if($LASTEXITCODE){throw 'Strip probe build failed'}
     if(!$SetupPreview){return}
 }
+dotnet $csc @common /target:exe "/out:build\MembershipTests.exe" @base tests/Membership.cs
+if($LASTEXITCODE){throw 'Membership test build failed'}
 dotnet $csc @common /target:exe "/out:build\Probe.exe" @base tests/Probe.cs
 if($LASTEXITCODE){throw 'Probe build failed'}
 dotnet $csc @common /target:exe "/out:build\PrivacyTests.exe" @base tests/Privacy.cs
@@ -64,6 +71,12 @@ if($LASTEXITCODE){throw 'Reader tests failed'}
 $files=@('Qrow.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','THIRD-PARTY-NOTICES.txt','LICENSE-Lobe.txt','LICENSE.txt','providers.md','SECURITY.md')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+if($Official){
+    & "$PSScriptRoot/issuer.ps1" -SignBuild
+    $files+='Qrow.channel'
+}elseif(Test-Path -LiteralPath "$dest/Qrow.channel"){
+    Remove-Item -LiteralPath "$dest/Qrow.channel"
+}
 $zipPath=Join-Path $root 'dist\Qrow-win-x64.zip'
 $stream=[IO.File]::Open($zipPath,[IO.FileMode]::Create)
 try{
@@ -72,6 +85,7 @@ try{
 }finally{$stream.Dispose()}
 dotnet $csc @common /target:winexe /win32icon:src/assets/app.ico /resource:src/assets/app.png,app.png "/out:dist\Qrow-Setup.exe" "/resource:$zipPath,payload.zip" @base src/Setup.cs
 if($LASTEXITCODE){throw 'Setup build failed'}
+if($Official){& "$PSScriptRoot/issuer.ps1" -SignRelease | Set-Content 'dist/update-proof.txt' -Encoding ascii}
 & "$PSScriptRoot/verify-payload.ps1"
 dotnet $csc @common /target:exe /define:SETUP_UPDATE_TEST /resource:src/assets/app.png,app.png "/out:build\checks\UpdateInstallTests.exe" @base src/Setup.cs
 if($LASTEXITCODE){throw 'Update install test build failed'}

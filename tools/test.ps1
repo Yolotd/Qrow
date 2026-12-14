@@ -1,6 +1,8 @@
 param([switch]$Live)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
+& ./build/MembershipTests.exe --package
+if($LASTEXITCODE){throw 'Membership checks failed'}
 & ./build/Probe.exe
 if($LASTEXITCODE){throw 'Offline tests failed'}
 & ./build/UpdateTests.exe

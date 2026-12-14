@@ -9,7 +9,7 @@ foreach($dir in 'src/ui','tests','tools','build','docs'){
 }
 New-Item -ItemType Directory -Path (Join-Path $old 'dist') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'dist/Qrow') -Destination (Join-Path $old 'dist') -Recurse
-foreach($pattern in 'src/*.cs','src/*.manifest','src/assets','src/ui/THIRD-PARTY-NOTICES.txt','tests/*.cs',
+foreach($pattern in 'src/*.cs','src/*.manifest','src/issuer.pub','src/release.pub','src/assets','src/ui/THIRD-PARTY-NOTICES.txt','tests/*.cs',
     'tools/build.ps1','tools/verify-payload.ps1','docs/providers.md','docs/testing.md','build/webview.zip',
     'build/panel.html','LICENSE','SECURITY.md'){
     Copy-Item -Path (Join-Path $root $pattern) -Destination (Join-Path $new (Split-Path $pattern -Parent)) -Recurse

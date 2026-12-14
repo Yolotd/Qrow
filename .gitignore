@@ -23,6 +23,12 @@
 **/*.log
 **/*.pfx
 **/*.key
+**/*.dpapi
+**/*.p8
+**/*.p12
+**/*.pem
+**/*.qrow
+**/Qrow.channel
 **/*.zip
 **/*.local.*
 **/screenshots/

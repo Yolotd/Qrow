@@ -83,7 +83,9 @@ internal sealed class PlanDialog:Form {
     void Add(Control c,int x,int y,int width,int height){
         c.Tag=width;c.SetBounds(x,y,width,height);Controls.Add(c);
     }
-    internal PlanDialog(int provider,bool dark=false){
+    readonly bool allowAdd;
+    internal PlanDialog(int provider,bool dark=false,bool canAdd=true){
+        allowAdd=canAdd;
         night=dark;
         routes=Readers.Routes.Where(r=>r.Id==provider).ToArray();
         if(routes.Length!=(provider==7?1:2))throw new ArgumentException();
@@ -146,7 +148,7 @@ internal sealed class PlanDialog:Form {
         for(int pass=0;pass<2;pass++)for(int i=0;i<accounts.Length;i++){
             var button=accounts[i];
             if(pass==0)button.Visible=false;
-            if(pass==0?!linked[i]:i!=free)continue;
+            if(pass==0?!linked[i]:!allowAdd||i!=free)continue;
             button.Text=linked[i]?(count==1&&i==0?Locale.T("当前账号"):SlotName(i)):first<0?Locale.T("新账号"):Locale.T("＋ 添加");
             var region=Locale.T(Selected.Label);
             button.AccessibleName=linked[i]?region+" "+button.Text:string.Format(Locale.T("添加 {0} {1}"),region,SlotName(i));
@@ -159,8 +161,8 @@ internal sealed class PlanDialog:Form {
         slot=index;secret.Clear();secret.ClearUndo();save.Enabled=false;
         for(int i=0;i<accounts.Length;i++){accounts[i].selected=i==slot;accounts[i].Invalidate();}
         forget.Visible=forget.Enabled=linked[slot];
-        secret.Visible=secret.Enabled=!linked[slot];
-        save.Visible=!linked[slot];
+        secret.Visible=secret.Enabled=allowAdd&&!linked[slot];
+        save.Visible=allowAdd&&!linked[slot];
         cancel.Left=(int)Math.Round((RightEdge-(linked[slot]?92:201))*ClientSize.Width/(double)logicalWidth);
         cancel.Text=cancel.AccessibleName=linked[slot]?Locale.T("完成"):Locale.T("取消");
         if(Visible&&!linked[slot])secret.Focus();
@@ -246,7 +248,7 @@ internal sealed class PlanDialog:Form {
 #endif
     void Change(bool remove){
         if(Host.Check)return;
-        if(remove!=linked[slot])return;
+        if(remove!=linked[slot]||!remove&&!allowAdd)return;
         string label=repair!=null?ProblemName(repair):Locale.T(Selected.Label)+" · "+accounts[slot].Text;
         if(remove&&MessageBox.Show(this,string.Format(Locale.T("断开 {0} 的本机授权？"),label),Locale.T("断开授权"),MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         try{
