@@ -54,7 +54,32 @@ internal sealed partial class Popup {
                 throw new Exception("Missing intermediate heights");
             Console.WriteLine("Top and bottom anchors PASS, dark="+night+", distinct heights="+sizes.Count);
         }
+        await CheckAccountLayout();
         await CheckDockFocus();
+    }
+    async Task CheckAccountLayout(){
+        var first=items[0];
+        first.account="A";first.plan="Pro";
+        first.extraAccounts.Add(new Provider(0,"Codex","",true){
+            account="B",plan="Free",rows={new Bucket{period="30 天",left=100,reset=Readers.Now+86400}}
+        });
+        Sync();
+        foreach(int id in new[]{1,0}){
+            Navigate(id);
+            await Task.Delay(700);
+        }
+        var aligned=await web.CoreWebView2.ExecuteScriptAsync(@"(()=>{
+            const top=document.querySelector('.quota-shell > header')?.getBoundingClientRect();
+            const row=document.querySelector('.alternate .rail')?.getBoundingClientRect();
+            const nav=document.querySelector('.quota-shell > nav')?.getBoundingClientRect();
+            return !!top && top.top>=0 && top.top<=2 && !!row && !!nav &&
+                row.top>top.bottom && row.bottom<=nav.top &&
+                Math.abs(nav.top-"+dock.Top+@"/devicePixelRatio)<=2;
+        })()");
+        if(aligned!="true"||!dock.Visible||dock.Bottom!=ClientSize.Height)
+            throw new Exception("Multi-account content or dock clipped");
+        Console.WriteLine("Multi-account detail top, secondary quota and native dock PASS");
+        first.account=first.plan="";first.extraAccounts.Clear();Sync();
     }
     async Task CheckDockFocus(){
         // Send keys only to the test WebViews, never to the active desktop.

@@ -8,6 +8,12 @@ if(!(Test-Path 'build\webview.zip')){Invoke-WebRequest 'https://api.nuget.org/v3
 if((Get-FileHash 'build\webview.zip').Hash -ne '1C0DACAC84B70109B3FD42F90C53A0BA942ABC3A87590D7A4E0CCD86E4A06CF4'){throw 'WebView2 hash mismatch'}
 if(!(Test-Path build/webview/lib/net462)){Expand-Archive build/webview.zip -DestinationPath build/webview}
 if(!$SkipUi){node tools/build-ui.cjs; if($LASTEXITCODE){throw 'Frontend build failed'}}
+# An older single-surface page can report ready to both WebViews but leave the
+# main content bottom-aligned in a taller viewport. Reject it before packaging.
+$panel=[IO.File]::ReadAllText((Join-Path $root 'build/panel.html'))
+foreach($marker in '<html lang=', 'data-dock', 'dockReady', 'topSurface', 'dockAction', 'heightAck', 'copyMachine'){
+    if(!$panel.Contains($marker)){throw "Incompatible panel ($marker missing). Rebuild without -SkipUi."}
+}
 $fx="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $sdk=Get-ChildItem "$env:ProgramFiles\dotnet\sdk" -Directory | Where-Object {Test-Path "$($_.FullName)\Roslyn\bincore\csc.dll"} | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $csc="$($sdk.FullName)\Roslyn\bincore\csc.dll"
