@@ -11,8 +11,53 @@ using System.Text.RegularExpressions;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace Quota {
+// Read-only agy, Codex and Grok calls may bootstrap MCP tools, Git or cmd.
+// Never apply this to interactive CLI sessions, sign-in or other providers.
+internal static class QuotaProcess {
+    internal static bool Isolated(int id)=>id==0||id==1||id==6;
+    [StructLayout(LayoutKind.Sequential)]
+    struct BasicLimits {
+        public long processTime,jobTime;
+        public uint flags;
+        public UIntPtr minWorkingSet,maxWorkingSet;
+        public uint activeProcesses;
+        public UIntPtr affinity;
+        public uint priority,scheduling;
+    }
+    [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)]
+    static extern SafeFileHandle CreateJobObject(IntPtr attributes,string name);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool SetInformationJobObject(SafeFileHandle job,int kind,ref BasicLimits limits,int size);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool AssignProcessToJobObject(SafeFileHandle job,SafeProcessHandle process);
+
+    internal static Process Start(ProcessStartInfo command,int id){
+        if(!Isolated(id))return Process.Start(command);
+        const uint activeProcessLimit=0x8;
+        const int basicLimitInformation=2;
+        command.UseShellExecute=false;
+        command.CreateNoWindow=true;
+        command.WindowStyle=ProcessWindowStyle.Hidden;
+        using(var job=CreateJobObject(IntPtr.Zero,null)){
+            var limits=new BasicLimits{flags=activeProcessLimit,activeProcesses=1};
+            if(job.IsInvalid||!SetInformationJobObject(job,basicLimitInformation,ref limits,Marshal.SizeOf(typeof(BasicLimits))))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            var child=Process.Start(command);
+            // Windows keeps the unnamed job alive until the last process exits.
+            try{
+                if(AssignProcessToJobObject(job,child.SafeHandle)||child.HasExited)return child;
+                throw new IOException("Cannot isolate quota reader");
+            }catch{
+                using(child)try{child.Kill();}catch{}
+                throw;
+            }
+        }
+    }
+}
 internal sealed class Bucket {
     public string key, group, period;
     public double left;
@@ -908,7 +953,7 @@ internal static partial class Readers {
                 StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
             psi.EnvironmentVariables.Clear();
             foreach(string key in usage.EnvironmentVariables.Keys)psi.EnvironmentVariables[key]=usage.EnvironmentVariables[key];
-            using(var child=Process.Start(psi)){
+            using(var child=QuotaProcess.Start(psi,1)){
                 child.BeginErrorReadLine();
                 var task=TierExchange(child.StandardOutput,child.StandardInput,dir);
                 try{
@@ -930,11 +975,11 @@ internal static partial class Readers {
     }
     // Use only metadata commands. No interactive fallback or retry. Keep the
     // normal quota command available on releases without an account command.
-    static async Task<Tuple<int,string,string>> Metadata(ProcessStartInfo psi,string args,int timeout){
+    static async Task<Tuple<int,string,string>> Metadata(ProcessStartInfo psi,string args,int timeout,int id){
         string prior=psi.Arguments;
         psi.Arguments=args;
         try{
-            using(var child=Process.Start(psi)){
+            using(var child=QuotaProcess.Start(psi,id)){
                 child.StandardInput.Close();
                 var both=Task.WhenAll(child.StandardOutput.ReadToEndAsync(),child.StandardError.ReadToEndAsync());
                 if(await Task.WhenAny(both,Task.Delay(timeout))!=both||!child.WaitForExit(250)){
@@ -978,7 +1023,7 @@ internal static partial class Readers {
         try{
             if(!accountCommands.TryGetValue(psi.FileName,out var verified)||
                verified!=File.GetLastWriteTimeUtc(psi.FileName))return;
-            var result=await Metadata(psi,p.id==1?"login --status":"auth status",4000);
+            var result=await Metadata(psi,p.id==1?"login --status":"auth status",4000,p.id);
             if(result==null)return;
             if(p.id==1){
                 GoogleAuth(p,String.IsNullOrWhiteSpace(result.Item2)?result.Item3:result.Item2,result.Item1);
@@ -999,11 +1044,11 @@ internal static partial class Readers {
         if(node)entry=args.Split('"')[1];
         var modified=File.GetLastWriteTimeUtc(entry);
         if(capabilities.TryGetValue(entry,out var last)&&last==modified)return true;
-        var help=await Metadata(psi,node?"\""+entry+"\" --help":"--help",8000);
+        var help=await Metadata(psi,node?"\""+entry+"\" --help":"--help",8000,id);
         if(help==null||help.Item1!=0)return false;
         string text=help.Item2+"\n"+help.Item3;
         if(id==6&&Regex.IsMatch(text,@"(?m)^\s+agent\s+")){
-            var sub=await Metadata(psi,"agent --help",4000);
+            var sub=await Metadata(psi,"agent --help",4000,id);
             if(sub!=null&&sub.Item1==0&&Regex.IsMatch(sub.Item2+"\n"+sub.Item3,@"(?m)^\s+stdio\s+")&&
                 (sub.Item2+sub.Item3).Contains("--no-leader"))grokAgents[entry]=modified;
         }
@@ -1011,7 +1056,7 @@ internal static partial class Readers {
         if(id==1&&Regex.IsMatch(text,@"(?m)^\s+acp\s+"))agyAcp[entry]=modified;
         if(AdvertisesAccount(id,text,false)){
             try{
-                var sub=await Metadata(psi,id==1?"login --help":"auth --help",4000);
+                var sub=await Metadata(psi,id==1?"login --help":"auth --help",4000,id);
                 if(sub!=null&&sub.Item1==0&&AdvertisesAccount(id,sub.Item2+"\n"+sub.Item3,true))
                     accountCommands[entry]=modified;
             }catch{}
@@ -1102,7 +1147,7 @@ internal static partial class Readers {
             Task<string> tier=null;
             if(p.id==1&&NeedTier(before.accountKey,Now))
                 tier=FetchAgyTier(psi);
-            var child=Process.Start(psi);
+            var child=QuotaProcess.Start(psi,p.id);
             bool drain=false;
             // Keep any late error response from changing an already timed-out result.
             var status=new Provider(p.id,p.name,p.via,p.detected);
@@ -1127,10 +1172,10 @@ internal static partial class Readers {
                     else Finish(child,350);
                 }
             if(grokAgent&&p.note=="客户端不支持用量查询"){
-                var help=await Metadata(psi,"--help",4000);
+                var help=await Metadata(psi,"--help",4000,p.id);
                 if(help!=null&&help.Item1==0&&Advertises(help.Item2+"\n"+help.Item3,6)){
                     psi.Arguments=args;
-                    var fallback=Process.Start(psi);
+                    var fallback=QuotaProcess.Start(psi,p.id);
                     try{
                         var pending=Run(fallback,false,p);
                         if(await Task.WhenAny(pending,Task.Delay(10000))!=pending){
@@ -1153,7 +1198,7 @@ internal static partial class Readers {
             }
             if(p.id==3&&p.accountKey!=""){
                 try{
-                    var accounts=await Metadata(psi,"auth status --hostname github.com --no-refresh --json hosts --jq \"[.hosts[\\\"github.com\\\"][]? | {login,active,state}]\"",3000);
+                    var accounts=await Metadata(psi,"auth status --hostname github.com --no-refresh --json hosts --jq \"[.hosts[\\\"github.com\\\"][]? | {login,active,state}]\"",3000,p.id);
                     if(accounts?.Item1==0)GithubAccounts(p,accounts.Item2);
                 }catch{} // Optional local metadata, no token access or account switching.
             }

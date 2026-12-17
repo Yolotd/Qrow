@@ -590,8 +590,34 @@ class Probe {
         }
         Console.WriteLine("Login state, masked collisions, account switches, custom profile isolation and scoped quotas PASS");
     }
+    static ProcessStartInfo Self(string args){
+        return new ProcessStartInfo(typeof(Probe).Assembly.Location,args){
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+        };
+    }
+    static void BackgroundQueryCheck(int id,bool isolated){
+        var command=Self("--test-reader");
+        using(var reader=QuotaProcess.Start(command,id)){
+            reader.StandardInput.WriteLine("usage");
+            reader.StandardInput.Close();
+            Check(reader.WaitForExit(10000)&&reader.ExitCode==0);
+            Check(reader.StandardOutput.ReadToEnd().Trim()==(isolated?"quota only":"quota and plugin"));
+        }
+    }
     static void Main(string[] args){
         Console.OutputEncoding=Encoding.UTF8;
+        if(args.SequenceEqual(new[]{"--test-plugin"})){Console.WriteLine("plugin");return;}
+        if(args.SequenceEqual(new[]{"--test-reader"})){
+            Check(Console.ReadLine()=="usage");
+            try{
+                using(var plugin=Process.Start(Self("--test-plugin"))){
+                    Check(plugin.WaitForExit(4000));
+                    Check(plugin.StandardOutput.ReadToEnd().Trim()=="plugin");
+                    Console.WriteLine("quota and plugin");
+                }
+            }catch(System.ComponentModel.Win32Exception){Console.WriteLine("quota only");}
+            return;
+        }
         if(args.Contains("--grok")){
             var g=Readers.SingleAccountSource(6).GetAwaiter().GetResult();
             Console.WriteLine("Grok detected="+g.detected+" planPresent="+(g.plan!="")+" windows="+g.rows.Count+" status="+g.note);
@@ -622,10 +648,14 @@ class Probe {
             long scheduled=clock.ElapsedMilliseconds;
             var ag=gate.Start(()=>Readers.GoogleQuota(d),Readers.Now).GetAwaiter().GetResult();
             Console.WriteLine("waitAfterDueMs="+(clock.ElapsedMilliseconds-scheduled));
-            Console.WriteLine("quotaMs="+clock.ElapsedMilliseconds+" windows="+ag.rows.Count+" "+ag.note);
+            Console.WriteLine("quotaMs="+clock.ElapsedMilliseconds+" windows="+ag.rows.Count+
+                " accountPresent="+(ag.accountKey!="")+" tierPresent="+(ag.plan!="")+" "+ag.note);
             if(!ag.HasValue())Environment.ExitCode=3;
             return;
         }
+        BackgroundQueryCheck(3,false);
+        foreach(var id in new[]{0,1,6})BackgroundQueryCheck(id,true);
+        Console.WriteLine("Read-only CLI child process isolation PASS");
         GoogleChecks().GetAwaiter().GetResult();
         CodexChecks();
         AccountChecks();
