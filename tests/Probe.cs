@@ -161,6 +161,39 @@ class Probe {
         Check(completed.extraAccounts[2].stale&&completed.extraAccounts[2].Primary().left==61);
         Console.WriteLine("Profiles: promotion, source isolation, skipped requests, detach and progressive publication PASS");
     }
+    static void StartupChecks(){
+        var folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"startup-"+Guid.NewGuid().ToString("N"));
+        var store=Path.Combine(folder,"prefs");
+        var target=Path.Combine(folder,"Qrow 安装");
+        var exe=Path.Combine(target,"Qrow.exe");
+        var link=Path.Combine(folder,"Qrow.lnk");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(exe,"fixture");
+        try{
+            var startup=new LoginStart(target,store,link);
+            Check(startup.Initialize()&&!File.Exists(link));
+            LocalData.SaveInstallDir(store,target);
+            Check(startup.Initialize()&&startup.Enabled);
+            Check(startup.Set(false)&&!File.Exists(link));
+            startup=new LoginStart(target,store,link);
+            Check(startup.Initialize()&&!startup.Enabled);
+            Check(startup.Set(true)&&startup.Enabled);
+            Check(startup.Uninstall()&&!File.Exists(link));
+            Check(startup.Initialize()&&startup.Enabled);
+            File.Delete(link);
+            Check(startup.Initialize()&&!File.Exists(link));
+            Check(ShellLinks.Shortcut(target,link,true));
+            Check(!startup.Enabled&&!startup.Set(true)&&startup.Uninstall()&&File.Exists(link));
+            Check(ShellLinks.Shortcut(target,link,false));
+            Check(ShellLinks.Shortcut(folder,link,true,LoginStart.Argument));
+            Check(!startup.Set(true)&&startup.Set(false)&&startup.Uninstall()&&File.Exists(link));
+        }finally{
+            File.Delete(link);File.Delete(exe);
+            File.Delete(Path.Combine(store,"startup.dat"));File.Delete(Path.Combine(store,"install-dir.dat"));
+            Directory.Delete(target);Directory.Delete(store);Directory.Delete(folder);
+        }
+        Console.WriteLine("Startup default, disable, reopen, uninstall and foreign links PASS");
+    }
     static void ChoiceChecks(){
         var folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"choices-"+Guid.NewGuid().ToString("N"));
         try{
@@ -662,6 +695,7 @@ class Probe {
         ProfileChecks().GetAwaiter().GetResult();
         PlanTimeoutChecks().GetAwaiter().GetResult();
         GlmCategoryChecks();
+        StartupChecks();
         ChoiceChecks();
         ClientWindowChecks();
         var meter=new Provider(0,"test","",true);

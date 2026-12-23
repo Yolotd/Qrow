@@ -13,6 +13,7 @@ using System.Globalization;
 using System.Security.Principal;
 using System.Security.Cryptography;
 using System.Threading;
+using static Quota.ShellLinks;
 
 namespace Quota {
 internal sealed class Setup:Form {
@@ -229,55 +230,6 @@ internal sealed class Setup:Form {
         for(DirectoryInfo d=new DirectoryInfo(full);d!=null;d=d.Parent)
             if(d.Exists&&(d.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException(Locale.T("不支持重定向安装目录"));
     }
-    // Use the Unicode shell interface even on Windows installations with a non-Chinese code page.
-    [ComImport,Guid("000214F9-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IShellLinkW {
-        void GetPath([Out,MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder path,int length,IntPtr data,uint flags);
-        void GetIDList();void SetIDList();void GetDescription();
-        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string description);
-        void GetWorkingDirectory();
-        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string directory);
-        void GetArguments();void SetArguments();void GetHotkey();void SetHotkey();
-        void GetShowCmd();void SetShowCmd();void GetIconLocation();void SetIconLocation();
-        void SetRelativePath();void Resolve();
-        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
-    }
-    static string UserLink(Environment.SpecialFolder folder){
-        try{
-            var dir=Environment.GetFolderPath(folder,Environment.SpecialFolderOption.DoNotVerify);
-            return String.IsNullOrEmpty(dir)?null:Path.Combine(dir,"Qrow.lnk");
-        }catch{return null;}
-    }
-    // Keep unknown links and user-customized icons/arguments intact. Never use
-    // Resolve: the raw target is sufficient and resolution could raise shell UI.
-    static bool Shortcut(string target,string shortcut,bool wanted){
-        if(String.IsNullOrEmpty(shortcut))return !wanted;
-        IShellLinkW item=null;
-        try{
-            LocalData.Validate(shortcut);
-            bool exists=File.Exists(shortcut);
-            if(!exists&&!wanted)return true;
-            item=(IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
-            var file=(System.Runtime.InteropServices.ComTypes.IPersistFile)item;
-            string path=Path.Combine(target,"Qrow.exe");
-            if(exists){
-                file.Load(shortcut,0);
-                var actual=new System.Text.StringBuilder(32768);
-                item.GetPath(actual,actual.Capacity,IntPtr.Zero,4);
-                if(!String.Equals(actual.ToString(),path,StringComparison.OrdinalIgnoreCase))return !wanted;
-                if(!wanted)File.Delete(shortcut);
-            }else{
-                item.SetPath(path);item.SetWorkingDirectory(target);item.SetDescription("Qrow · "+Locale.T("AI 额度"));
-                // Atomic, non-replacing publish if a same-name link appears during installation.
-                string temp=Path.Combine(Path.GetDirectoryName(shortcut),"Qrow-"+Guid.NewGuid().ToString("N")+".lnk");
-                file.Save(temp,true);
-                try{File.Move(temp,shortcut);}
-                catch{File.Delete(temp);throw;}
-            }
-            return true;
-        }catch{return false;}
-        finally{if(item!=null)Marshal.FinalReleaseComObject(item);}
-    }
     static string Shortcuts(string target,string menu,string desk,bool installed,bool createDesktop){
         bool menuOk=Shortcut(target,menu,installed);
         bool deskOk=Shortcut(target,desk,installed&&createDesktop);
@@ -381,7 +333,10 @@ internal sealed class Setup:Form {
         var record=PrepareMembership(target,store);
         InstallPayload(target,null,()=>{record();LocalData.SaveInstallDir(store,target);});
         // Optional shell integrations are best-effort, only after commit.
-        return Shortcuts(target,menu,desk,true,createDesktop);
+        string warning=Shortcuts(target,menu,desk,true,createDesktop);
+        if(store==LocalData.Folder&&!LoginStart.Current(target).Initialize())
+            warning+=Environment.NewLine+Locale.T("未能更改开机自启");
+        return warning;
     }
     static Action PrepareMembership(string target,string store){
 #if QROW_OFFICIAL && !SETUP_UPDATE_TEST
@@ -450,6 +405,8 @@ internal sealed class Setup:Form {
             throw;
         }
         string warning=Shortcuts(target,menu,desk,false,false);
+        if(store==LocalData.Folder&&!LoginStart.Current(target).Uninstall())
+            warning+=Environment.NewLine+Locale.T("未能更改开机自启");
         // After commit, a new external lock must not turn an otherwise
         // complete uninstall into a retry against an absent executable.
         foreach(string name in moved){

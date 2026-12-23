@@ -70,24 +70,25 @@ static class Host {
     [STAThread] static int Main(string[] args){
         LocalData.Sanitize();
         if(Check!=args.Contains("--self-test"))return 2;
+        bool atLogin=!Check&&args.Length==1&&args[0]==LoginStart.Argument;
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         using(var gate=new Mutex(true,Check?@"Local\AIQuotaWin-Check":@"Local\AIQuotaWin",out var first)){
-            if(!first){if(!Check)MessageBox.Show(Locale.T("Qrow 已在运行，可点击任务栏图标查看。"));return 0;}
+            if(!first){if(!Check&&!atLogin)MessageBox.Show(Locale.T("Qrow 已在运行，可点击任务栏图标查看。"));return 0;}
 #if QUOTA_DIAGNOSTICS
             File.WriteAllText(Report,"");
 #endif
             try{
                 if(string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))throw new Exception();
             }catch{
-                if(!Check&&MessageBox.Show(Locale.T("需要 Microsoft Edge WebView2 运行时。打开微软安装页面？"),"Qrow",MessageBoxButtons.YesNo)==DialogResult.Yes)
+                if(!Check&&!atLogin&&MessageBox.Show(Locale.T("需要 Microsoft Edge WebView2 运行时。打开微软安装页面？"),"Qrow",MessageBoxButtons.YesNo)==DialogResult.Yes)
                     Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/");
                 Log("WebView2 missing");return 2;
             }
             try{
-                using(var f=new Popup()){Application.Run(f);}
+                using(var f=new Popup(atLogin)){Application.Run(f);}
                 return Environment.ExitCode;
-            }catch(Exception e){Log(e.GetType().Name+" "+e.StackTrace);if(!Check)MessageBox.Show(Locale.T("启动失败，请确认已完整安装 Qrow并安装 WebView2。"));return 3;}
+            }catch(Exception e){Log(e.GetType().Name+" "+e.StackTrace);if(!Check&&!atLogin)MessageBox.Show(Locale.T("启动失败，请确认已完整安装 Qrow并安装 WebView2。"));return 3;}
         }
     }
 }
@@ -363,12 +364,18 @@ internal sealed partial class Popup:Form {
     void TrayLabel(string label){
         trayLabel=label;tray.Text="Qrow · "+Locale.T(label);
     }
-    internal Popup(){
+    readonly LoginStart startup=LoginStart.Current(Path.GetDirectoryName(Application.ExecutablePath));
+    bool startQuietly,autoStart=true;
+    protected override bool ShowWithoutActivation=>startQuietly;
+    internal Popup(bool atLogin=false){
+        startQuietly=atLogin;
         Text="Qrow · "+Locale.T("AI 额度");ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
         AutoScaleMode=AutoScaleMode.None;TopMost=!Host.Check;BackColor=Color.FromArgb(240,246,253);
         Bounds=new Rectangle(-9000,-9000,410,315);
         if(!Host.Check){
             LocalData.Prepare(LocalData.Folder);
+            startup.Initialize();
+            autoStart=startup.Enabled;
             try{
                 choices=new AccountChoices(LocalData.Folder);
                 if(choices.LoadFailed)TrayLabel("部分账号偏好不可用");
@@ -402,7 +409,8 @@ internal sealed partial class Popup:Form {
         Deactivate+=(s,e)=>{if(!Host.Check&&ready&&Visible&&!closing&&!authorizing)Collapse();};
         stripForm.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Left&&stripForm.ClientRectangle.Contains(e.Location))OpenPanel(stripForm.Hit(e.Location));};
         tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Toggle();};
-        menu=new TrayMenu(()=>dark,()=>OpenPanel(),RefreshData,Close);
+        menu=new TrayMenu(()=>dark,()=>OpenPanel(),RefreshData,Close,
+            ()=>OpenPanel(settings:true),()=>visibleStrip,()=>Host.Check?autoStart:startup.Enabled,ToggleQuick);
         tray.BalloonTipClicked+=(s,e)=>ViewUpdate();
         tray.ContextMenuStrip=menu;stripForm.ContextMenuStrip=menu;
         tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -414,9 +422,24 @@ internal sealed partial class Popup:Form {
             LayoutStrip();
         };
     }
+    void ToggleQuick(string key,bool enabled){
+        if(closing||!ready)return;
+        if(key=="autoStart"){
+            if(Host.Check)autoStart=enabled;
+            else{
+                bool saved=startup.Set(enabled);
+                autoStart=startup.Enabled;
+                if(!saved)tray.ShowBalloonTip(4000,"Qrow",Locale.T("未能更改开机自启"),ToolTipIcon.Warning);
+            }
+        }else if(key=="strip"||key=="dark"){
+            Option(key+":"+(enabled?"1":"0"),true);
+            LayoutStrip();
+        }else return;
+        Sync();
+    }
     void Fail(string text){
         Host.Log(text);Environment.ExitCode=4;
-        if(!Host.Check)MessageBox.Show(Locale.T("额度面板启动失败，请检查 WebView2 运行时。"),"Qrow");
+        if(!Host.Check&&!startQuietly)MessageBox.Show(Locale.T("额度面板启动失败，请检查 WebView2 运行时。"),"Qrow");
         Close();
     }
     async void Start(object sender,EventArgs args){
@@ -643,7 +666,14 @@ internal sealed partial class Popup:Form {
             case "ready":
                 ready=true;Host.Log("readyMs="+uptime.ElapsedMilliseconds);
                 glassEnabled=Backdrop.Apply(this,dark,true);Sync();
-                if(!Host.Check){Place();Activate();LayoutStrip();}else{ResizeCheck();TryTest();}
+                if(!Host.Check){
+                    if(startQuietly){Collapse();startQuietly=false;}
+                    else{Place();Activate();}
+                    LayoutStrip();
+                }else{ResizeCheck();TryTest();}
+                break;
+            case "autoStart:1":case "autoStart:0":
+                if(Visible&&!Host.Check)ToggleQuick("autoStart",msg=="autoStart:1");
                 break;
             case "hide":Collapse();break;
             case "refresh":RefreshData();break;
@@ -729,7 +759,7 @@ internal sealed partial class Popup:Form {
         var excluded=Multi?hidden.ToArray():items.Where(p=>p.id!=single).Select(p=>p.id).ToArray();
         var failed=shown.Any(p=>!excluded.Contains(p.id)&&(p.unavailable||p.Display().stale||
             (missing.Contains(p.id)&&!p.Display().HasValue())));
-        Send(new{items=shown,member=Host.Check?null:membership.View(Readers.Now),dockReady,busy=busy||accountReads.Count!=0,surfaceLimit=SurfaceLimit,language,systemLanguage=Locale.SystemCode,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=excluded,interval,strip=visibleStrip,failed});
+        Send(new{items=shown,member=Host.Check?null:membership.View(Readers.Now),dockReady,busy=busy||accountReads.Count!=0,surfaceLimit=SurfaceLimit,language,systemLanguage=Locale.SystemCode,updates=automaticUpdates,update=UpdateState(),time=at,used,dark,width,motion,transparency,glassEnabled,hidden=excluded,interval,strip=visibleStrip,autoStart,failed});
     }
     void CheckRefresh(){
         if(RequiredUpdate||busy||closing||authorizing||accountReads.Count!=0)return;
@@ -797,10 +827,15 @@ internal sealed partial class Popup:Form {
     }
     void Toggle(){if(Visible&&Opacity>0)Collapse();else OpenPanel();}
     void Collapse(){Hide();Send(new{kind="hide"});}
-    void OpenPanel(int id=-1){
+    void OpenPanel(int id=-1,bool settings=false){
         if(!ready)return;
+        if(!Host.Check){
+            bool current=startup.Enabled;
+            if(current!=autoStart){autoStart=current;Sync();}
+        }
+        if(RequiredUpdate)settings=false;
         if(RequiredUpdate||!Multi&&id!=Single)id=-1;
-        Place();Show();Activate();Host.SetForegroundWindow(Handle);Send(new{kind="open",id});
+        Place();Show();Activate();Host.SetForegroundWindow(Handle);Send(new{kind="open",id,settings});
     }
     void Place(){
         var area=Screen.PrimaryScreen.WorkingArea;float s=ScaleFactor;

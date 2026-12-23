@@ -25,6 +25,11 @@ internal static partial class Locale {
         Add("需要 Microsoft Edge WebView2 运行时。打开微软安装页面？","需要 Microsoft Edge WebView2。開啟微軟安裝頁面？","WebView2 is required. Open the Microsoft download page?","WebView2 が必要です。Microsoft のダウンロードページを開きますか？","WebView2가 필요합니다. Microsoft 다운로드 페이지를 여시겠습니까?");
         Add("启动失败，请确认已完整安装 Qrow并安装 WebView2。","啟動失敗，請檢查 Qrow 和 WebView2。","Startup failed. Check Qrow and WebView2.","Qrow と WebView2 のインストールを確認してください。","Qrow 및 WebView2 설치를 확인하세요.");
         Add("额度面板启动失败，请检查 WebView2 运行时。","無法開啟額度面板，請檢查 WebView2。","Could not open the panel. Check WebView2.","パネルを開けません。WebView2 を確認してください。","패널을 열 수 없습니다. WebView2를 확인하세요.");
+        Add("开机自启","開機自啟","Start with Windows","ログイン時に起動","Windows 시작 시 실행");
+        Add("未能更改开机自启","無法變更開機自啟","Could not change startup settings","自動起動を変更できません","자동 시작 설정을 변경할 수 없습니다");
+        Add("任务栏显示","工作列顯示","Show on taskbar","タスクバーに表示","작업 표시줄에 표시");
+        Add("深色模式","深色模式","Dark mode","ダークモード","다크 모드");
+        Add("设置","設定","Settings","設定","설정");
         AddSetup();AddDialog();Use("auto");
     }
     internal static string SystemCode=>Resolve(CultureInfo.CurrentUICulture.Name);

@@ -45,6 +45,14 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  await inject(payload);
  await page.waitForSelector('.quota-shell[data-glass-ready]',{timeout:13000});
  await sent('ready');
+ await inject({kind:'open',settings:true});
+ assert.equal(await el('autoStart').innerText(),'开机自启');
+ assert.equal(await el('autoStart').getAttribute('aria-pressed'),'true');
+ await click('autoStart');await sent('autoStart:0');
+ await inject({...payload,autoStart:false});
+ assert.equal(await el('autoStart').getAttribute('aria-pressed'),'false');
+ await click('autoStart');await sent('autoStart:1');
+ await click('back');await check();
  for(const lang of ['en','zh-Hant','ja','ko','zh-Hans']){
    await click('settings')
    const picker=el('language')

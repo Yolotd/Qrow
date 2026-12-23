@@ -10,25 +10,33 @@ internal sealed class TrayMenu:ContextMenuStrip {
     bool dark,glass;
     float scale=1;
     int Px(int n)=>(int)Math.Round(n*scale);
-    internal TrayMenu(Func<bool> theme,Action open,Action refresh,Action quit){
+    internal TrayMenu(Func<bool> theme,Action open,Action refresh,Action quit,
+        Action settings,Func<bool> strip,Func<bool> startup,Action<string,bool> toggle){
         this.theme=theme;
         ShowImageMargin=false;ShowCheckMargin=false;ShowItemToolTips=false;AutoSize=false;
         Items.Add(new Entry("显示额度",0,open));
         Items.Add(new Entry("刷新额度",1,refresh));
         Items.Add(new ToolStripSeparator());
+        Items.Add(new Entry("开机自启",3,startup,toggle,"autoStart"));
+        Items.Add(new Entry("任务栏显示",4,strip,toggle,"strip"));
+        Items.Add(new Entry("深色模式",5,theme,toggle,"dark"));
+        Items.Add(new ToolStripSeparator());
+        Items.Add(new Entry("设置",6,settings));
         Items.Add(new Entry("退出",2,quit));
     }
     protected override void OnOpening(System.ComponentModel.CancelEventArgs e){
         dark=theme();
         scale=Math.Max(1,Host.GetDpiForWindow(Handle)/96f);
-        int width=Px(152);
+        int width=Px(180),height=Padding.Vertical;
         using(var font=new Font("Microsoft YaHei UI",13*scale,FontStyle.Regular,GraphicsUnit.Pixel)){
-            foreach(ToolStripItem item in Items)if(item is Entry command){
+            foreach(ToolStripItem item in Items){
+                height+=Px(item is ToolStripSeparator?9:35);
+                if(!(item is Entry command))continue;
                 command.Translate();
-                width=Math.Max(width,Px(58)+TextRenderer.MeasureText(command.Text,font).Width);
+                width=Math.Max(width,Px(91)+TextRenderer.MeasureText(command.Text,font).Width);
             }
         }
-        Size=new Size(width,Px(35)*3+Px(9)+Padding.Vertical);
+        Size=new Size(width,height);
         foreach(ToolStripItem item in Items){
             item.AutoSize=false;item.Margin=Padding.Empty;
             item.Size=new Size(width,Px(item is ToolStripSeparator?9:35));
@@ -55,7 +63,15 @@ internal sealed class TrayMenu:ContextMenuStrip {
         internal Entry(string label,int id,Action action){
             this.id=id;key=label;Translate();Click+=(s,e)=>action();
         }
-        internal void Translate(){Text=AccessibleName=Locale.T(key);}
+        readonly Func<bool> state;
+        internal Entry(string label,int id,Func<bool> state,Action<string,bool> toggle,string option)
+            :this(label,id,()=>toggle(option,!state())){
+            this.state=state;
+        }
+        internal void Translate(){
+            Text=AccessibleName=Locale.T(key);
+            if(state!=null)Checked=state();
+        }
         internal void Draw(Graphics g,TrayMenu m){
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
@@ -77,6 +93,12 @@ internal sealed class TrayMenu:ContextMenuStrip {
             using(var brush=new SolidBrush(ink))
             using(var format=new StringFormat{LineAlignment=StringAlignment.Center})
                 g.DrawString(Text,font,brush,new RectangleF(43,0,w-51,h),format);
+            if(state!=null){
+                using(var track=new Pen(Checked?accent:m.dark?Color.FromArgb(96,110,129):Color.FromArgb(173,184,199),16){
+                    StartCap=LineCap.Round,EndCap=LineCap.Round})
+                    g.DrawLine(track,w-37,h/2,w-23,h/2);
+                g.FillEllipse(Brushes.White,Checked?w-29:w-43,h/2-6,12,12);
+            }
             g.TranslateTransform(24,h/2);
             using(var p=new Pen(id==0?accent:ink,1.45f){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round}){
                 if(id==0){
@@ -85,6 +107,18 @@ internal sealed class TrayMenu:ContextMenuStrip {
                 }else if(id==1){
                     g.DrawArc(p,-6,-6,12,12,15,312);
                     g.DrawLines(p,new[]{new PointF(5.5f,-6.5f),new PointF(5.5f,-2),new PointF(1,-2)});
+                }else if(id==3){
+                    g.DrawArc(p,-6,-6,12,12,-130,297);
+                    g.DrawLines(p,new[]{new PointF(-5,-7),new PointF(-5,-3.5f),new PointF(-1.5f,-3.5f)});
+                    g.DrawLines(p,new[]{new PointF(0,-3),new PointF(0,0),new PointF(3,1.5f)});
+                }else if(id==4){
+                    g.DrawRectangle(p,-7,-5,14,10);g.DrawLine(p,-7,2,7,2);
+                }else if(id==5){
+                    g.DrawArc(p,-6,-6,12,12,0,270);
+                    g.DrawBezier(p,0,-6,-2,-1,1,2,6,0);
+                }else if(id==6){
+                    g.DrawEllipse(p,-5,-5,10,10);g.DrawEllipse(p,-2,-2,4,4);
+                    for(int i=0;i<8;i++){g.DrawLine(p,0,-5,0,-7);g.RotateTransform(45);}
                 }else{
                     g.DrawArc(p,-6,-6,12,12,-54,288);g.DrawLine(p,0,-7,0,-1);
                 }

@@ -234,7 +234,9 @@ internal static class GlassProbe {
                             Console.WriteLine(menu.Size+" "+menu.Items[0].Bounds+" "+menu.Items[3].Bounds);
                             foreach(ToolStripItem item in menu.Items)
                                 if(!menu.ClientRectangle.Contains(item.Bounds))throw new Exception("Clipped menu item");
-                            menu.Items[3].Select();await Task.Delay(250);
+                            if(menu.Items.Count!=9||((ToolStripMenuItem)menu.Items[5]).Checked!=dark)
+                                throw new Exception("Tray settings state");
+                            menu.Items[menu.Items.Count-1].Select();await Task.Delay(250);
                             Sample(menu,dark?"quit-dark":"quit-light");
                             menu.Close();
                             if(menu.Visible)throw new Exception("Menu did not close");

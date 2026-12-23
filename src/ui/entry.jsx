@@ -448,7 +448,8 @@ function App(){
    else if(m.kind==='open'){
     positions.current.clear()
     setNow(nowSeconds())
-    if(Number.isInteger(m.id)&&m.id>=0)turn(m.id)
+    if(m.settings){trail.current=[];navigate('settings')}
+    else if(Number.isInteger(m.id)&&m.id>=0)turn(m.id)
     else go('home')
     setOpen(true)
    }else if(m.kind==='hide'){
@@ -592,7 +593,7 @@ function App(){
       </select>
      </label>
      <Transparency value={data.transparency} enabled={data.glassEnabled} save={pref}/>
-     {[['strip','任务栏显示',strip],['dark','深色模式',dark],['motion','流光动效',motion]].map(([key,label,on])=>
+     {[['autoStart','开机自启',data.autoStart],['strip','任务栏显示',strip],['dark','深色模式',dark],['motion','流光动效',motion]].map(([key,label,on])=>
       <Action key={key} data-act={key} aria-pressed={on} onClick={()=>pref(key,!on)}>{t(label)}<Switch on={on}/></Action>)}
      <Action data-act="interval" onClick={()=>pref('interval',({1:5,5:10,10:15,15:1})[interval])}>{t('自动刷新')}<small>{t(interval+' 分钟')}</small></Action>
      <Action data-act="all" onClick={()=>go('all')}>{t('我的 AI')} <Icon n="next"/></Action>

@@ -11,7 +11,7 @@ if(!$SkipUi){node tools/build-ui.cjs; if($LASTEXITCODE){throw 'Frontend build fa
 # An older single-surface page can report ready to both WebViews but leave the
 # main content bottom-aligned in a taller viewport. Reject it before packaging.
 $panel=[IO.File]::ReadAllText((Join-Path $root 'build/panel.html'))
-foreach($marker in '<html lang=', 'data-dock', 'dockReady', 'topSurface', 'dockAction', 'heightAck', 'copyMachine'){
+foreach($marker in '<html lang=', 'data-dock', 'dockReady', 'topSurface', 'dockAction', 'heightAck', 'copyMachine', 'autoStart'){
     if(!$panel.Contains($marker)){throw "Incompatible panel ($marker missing). Rebuild without -SkipUi."}
 }
 $fx="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
@@ -36,7 +36,7 @@ Copy-Item 'SECURITY.md' $dest -Force
 if(Test-Path 'build\webview\LICENSE.txt'){Copy-Item 'build\webview\LICENSE.txt' "$dest\WebView2-LICENSE.txt" -Force}
 $assets=@('/resource:build\panel.html,panel.html')
 foreach($pic in Get-ChildItem src/assets -Filter *.png){$assets+="/resource:$($pic.FullName),$($pic.Name)"}
-$base=@('src/Version.cs','src/Updates.cs','src/SignIn.cs','src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs','src/Locale.cs')
+$base=@('src/Version.cs','src/Updates.cs','src/SignIn.cs','src/Detection.cs','src/Providers.cs','src/Plans.cs','src/Publisher.cs','src/LocalData.cs','src/ShellLinks.cs','src/Locale.cs')
 $base+=@('src/SetupText.cs','src/DialogText.cs')
 $base+='src/Membership.cs'
 $common+="/r:$fx\System.Management.dll"
