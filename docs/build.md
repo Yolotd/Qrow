@@ -1,6 +1,8 @@
 # 构建与安装 Qrow
 
-[返回项目首页](../README.md) · [平台配置](providers.md) · [测试须知](testing.md)
+[项目导航](README.md) · [版本与下载](../README.md#下载与安装) · [平台配置](providers.md) · [测试须知](testing.md)
+
+直接使用 Qrow 可从[官网下载 1.0](https://yolotd.github.io/Qrow/#download)，或从 [GitHub Release](https://github.com/Yolotd/Qrow/releases/tag/v1.0) 获取便携版。下面的构建命令用于 `main` 上的 1.1 开发源码。
 
 ## 从源码构建
 
@@ -16,7 +18,9 @@ npm.cmd ci --prefix src/ui --ignore-scripts --no-audit --no-fund
 
 ## 安装版和便携版
 
-安装时可更改目录，默认勾选「创建桌面快捷方式」。源码构建不接入官方更新。1.1 官方安装版通过发布签名验证更新，出现强制更新后需确认安装或退出。便携版请手动替换程序文件。升级 1.0 时请使用原 Windows 账户和原安装路径，便携版没有安装记录。
+安装时可更改目录，默认勾选「创建桌面快捷方式」。便携版请完整解压，更新时先退出程序。1.0 安装版支持检查更新，便携版没有安装记录。
+
+默认从 `main` 构建的版本一次展示一个平台，不接入官方更新。要对照测试，请解压到独立目录，避免覆盖正在使用的安装版。独立目录仍会使用当前 Windows 用户的本机数据。需要隔离账号时，请使用另一个 Windows 用户。
 
 两种方式均需 Windows 自带的 .NET Framework 4.8 和 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。运行主程序无需 Node.js 或 .NET SDK。
 
@@ -27,7 +31,9 @@ npm.cmd ci --prefix src/ui --ignore-scripts --no-audit --no-fund
 | `Qrow-Tester.zip` | 交给测试者的安装器和[测试须知](testing.md)。 |
 | `SHA256SUMS.txt` | 上述三个文件的 SHA-256 校验值。 |
 
-默认安装位置为 `%LOCALAPPDATA%\Programs\Qrow`。点「更改」可另选本机目录。安装后可从开始菜单打开 Qrow，默认不开机自启。更新或卸载时，从托盘右键退出 Qrow，再次运行安装器。
+默认安装位置为 `%LOCALAPPDATA%\Programs\Qrow`。点「更改」可另选本机目录。安装后可从开始菜单打开 Qrow。手动更新或卸载时，从托盘右键退出 Qrow，再次运行安装器。
+
+1.0 正式安装版默认不开机自启。当前 `main` 构建的安装版首次安装时默认开启，可在设置或托盘右键菜单取消。便携版不会自动注册开机自启。
 
 安装器只安装 Qrow。以 Antigravity 为例，先安装并登录 Google 的 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)，再到「我的 AI」刷新。其他平台的登录要求和分区授权见[平台配置](providers.md)。
 
@@ -38,7 +44,7 @@ npm.cmd ci --prefix src/ui --ignore-scripts --no-audit --no-fund
 - 刷新间隔可选 1、5、10 或 15 分钟，默认 5 分钟。手动查询至少间隔 12 秒。重置时间早于下次轮询时会提前查询，休眠恢复后会检查是否到期。
 - Antigravity 最多提前 12 秒查询，遇到重置则跳过预取。其他平台独立更新。登录失效或账号冲突时，Qrow 会移除对应读数。
 - 直接接口限流时优先遵守服务商的 `Retry-After`，未给出等待时间时默认暂停 15 分钟。服务商的统计可能延迟，刷新频率不代表数据精度。
-- 设置了独立 `CODEX_HOME` 时，默认目录的 Codex 读数在详情单列。未激活账号不会沿用当前账号的额度。
+- 支持多账号的版本在设置了独立 `CODEX_HOME` 时，可将默认目录的 Codex 读数单列。未激活账号不会沿用当前账号的额度。
 
 ## 可选验证
 

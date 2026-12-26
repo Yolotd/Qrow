@@ -31,6 +31,10 @@ $digest=(Get-FileHash -LiteralPath $pkg -Algorithm SHA256).Hash.ToLowerInvariant
 $size=([double](Get-Item -LiteralPath $pkg).Length/1MB).ToString('0.00',[cultureinfo]::InvariantCulture)
 $assetDir=Join-Path $dest 'assets'
 New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
+foreach($item in 'sky.svg','silk.svg'){
+    $retired=Join-Path $dest $item
+    if(Test-Path -LiteralPath $retired -PathType Leaf){Remove-Item -LiteralPath $retired}
+}
 foreach($item in 'gemini-color.png','cursor.png'){
 $retired=Join-Path $assetDir $item
 if(Test-Path -LiteralPath $retired -PathType Leaf){Remove-Item -LiteralPath $retired}
@@ -38,7 +42,12 @@ if(Test-Path -LiteralPath $retired -PathType Leaf){Remove-Item -LiteralPath $ret
 foreach($asset in 'app.png','codex-color.png','antigravity-color.png','claude-color.png','deepseek-color.png','githubcopilot.png','grok.png','kimi-color.png','zhipu-color.png','minimax-color.png','LICENSE-Lobe.txt'){
     Copy-Item -LiteralPath (Join-Path $src $asset) -Destination $assetDir
 }
-foreach($file in 'index.html','site.css','site.js','sky.svg','silk.svg'){
+$mediaDir=Join-Path $dest 'media'
+New-Item -ItemType Directory -Force -Path $mediaDir | Out-Null
+foreach($file in 'dawn.webp','poster.webp','qrow.mp4'){
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "media/$file") -Destination $mediaDir -Force
+}
+foreach($file in 'index.html','site.css','site.js'){
     $body=Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $PSScriptRoot $file)
     if($file -eq 'index.html'){
         $body=$body.Replace('Qrow 1.0 ·',('Qrow '+[Diagnostics.FileVersionInfo]::GetVersionInfo($pkg).ProductVersion+' ·'))

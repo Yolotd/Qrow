@@ -10,10 +10,11 @@
 <meta property="og:description" content="点开任务栏里的平台图标，查看剩余额度、余额和重置时间。">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://yolotd.github.io/Qrow/">
-<meta property="og:image" content="https://yolotd.github.io/Qrow/assets/app.png">
+<meta property="og:image" content="https://yolotd.github.io/Qrow/media/poster.webp">
 <meta name="description" content="在 Windows 11 任务栏并排查看 Codex、Antigravity 等平台的 AI 额度与重置时间。">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="../src/assets/app.png">
+<link rel="preload" as="image" href="media/dawn.webp">
 <link rel="stylesheet" href="site.css">
 <title>Qrow — Windows 11 任务栏 AI 额度工具</title>
 </head>
@@ -25,56 +26,60 @@
 <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
 <symbol id="moon" viewBox="0 0 24 24"><path d="M20.5 14a9 9 0 0 1-10.7-11A9 9 0 1 0 20.5 14Z"/></symbol>
 <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M1 12h2m18 0h2M12 1v2m0 18v2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></symbol>
-<symbol id="pointer" viewBox="0 0 24 24"><path d="M9 9l12 4.5-5 2.5-2.5 5zM5 5 3 3M9 4V1M4 9H1M13 5l2.5-2.5M5 13l-2.5 2.5"/></symbol>
 </svg>
 <main>
 <section class="sky">
 <header class="wrap">
-<a class="brand" href="#top"><img alt="" src="../src/assets/app.png">Qrow</a>
+<a class="brand" href="#top" aria-label="Qrow 首页"><img alt="" src="../src/assets/app.png">Qrow</a>
 <nav aria-label="主导航">
+<button id="try">交互演示</button>
 <a href="#support">支持平台</a>
 <a href="#faq">常见问题</a>
-<a href="#download" class="toplink">下载 <span>↓</span></a>
-<a class="repo" href="https://github.com/Yolotd/Qrow" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库（新窗口）">GitHub<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 15 15 5M5 5h10v10"/></svg></a>
+<a href="#download" class="toplink">下载</a>
+<a class="repo" href="https://github.com/Yolotd/Qrow" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库（新窗口）"><svg class="git" aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 1a11 11 0 0 0-3.47 21.44c.55.1.75-.24.75-.53v-2.06c-3.06.67-3.7-1.3-3.7-1.3-.5-1.27-1.23-1.6-1.23-1.6-1-.69.08-.68.08-.68 1.11.08 1.69 1.14 1.69 1.14.98 1.68 2.57 1.2 3.2.92.1-.71.39-1.2.7-1.47-2.45-.28-5.02-1.22-5.02-5.44 0-1.2.43-2.19 1.13-2.96-.11-.28-.49-1.4.11-2.91 0 0 .92-.3 3.03 1.13a10.5 10.5 0 0 1 5.5 0c2.1-1.43 3.03-1.13 3.03-1.13.6 1.51.22 2.63.11 2.91a4.27 4.27 0 0 1 1.13 2.96c0 4.23-2.57 5.16-5.03 5.43.4.34.75 1.01.75 2.04v3.02c0 .29.2.64.76.53A11 11 0 0 0 12 1Z"/></svg>GitHub<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 15 15 5M5 5h10v10"/></svg></a>
 </nav>
 </header>
-<div class="wrap hero" data-enter>
+<div class="wrap hero">
 <div class="copy">
 <div class="platform"><svg aria-hidden="true"><use href="#windows"/></svg>Windows 11 <span>x64</span></div>
-<h1>AI 额度，<br>就在<span>任务栏</span>。</h1>
-<p>一眼看清 Codex、Claude 还剩多少额度。<br>点开图标，查看用量和下次重置时间。</p>
+<h1>AI 额度，<br>就在任务栏。</h1>
+<p>不用切换窗口，就能看到还剩多少。<br>点开天气旁的图标，查看额度和重置时间。</p>
 <div class="actions">
 <a class="cta" download href="../dist/Qrow-Setup.exe"><svg><use href="#windows"/></svg>下载 Qrow</a>
-<button id="try"><svg aria-hidden="true"><use href="#pointer"/></svg>试试任务栏</button>
+<button id="watch" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path fill="currentColor" stroke="none" d="M10 7.5v9l7-4.5z"/></svg>观看短片</button>
 </div>
 <small>Qrow 1.0 · 安装包未签名 · <a href="#download">校验文件</a></small>
 </div>
 <div class="showcase">
-<section class="glass" id="demo" tabindex="-1" aria-label="Qrow 交互演示">
+<section class="glass night" id="demo" tabindex="-1" aria-label="Qrow 交互演示">
 <div class="paneltop">
 <button id="back" aria-label="返回总览" hidden><svg><use href="#chev"/></svg></button>
 <img src="../src/assets/app.png" class="mark" alt="">
 <strong id="name">Qrow</strong>
 <div class="switch" aria-label="显示方式"><button aria-pressed="true">剩余</button><button aria-pressed="false">已用</button></div>
-<button id="theme" aria-label="深色模式" aria-pressed="false"><svg><use href="#moon"/></svg></button>
+<button id="theme" aria-label="深色模式" aria-pressed="true"><svg><use href="#sun"/></svg></button>
 </div>
 <div id="screen" aria-live="polite" aria-atomic="true"></div>
 <div class="panelend"><span>演示数据</span><button id="pause" aria-pressed="false">暂停动效</button><button id="overview">全部平台 <svg><use href="#chev"/></svg></button></div>
 </section>
-</div>
-</div>
 <div class="taskbar">
 <div class="weather" aria-hidden="true"><svg viewBox="0 0 40 35"><circle r="10" cx="24" cy="12" fill="#ffb728"/><path fill="#63b9ff" d="M9 31a7 7 0 0 1-1-14 10 10 0 0 1 19 1 6.5 6.5 0 0 1 0 13Z"/></svg><span>19°C<br>多云</span></div>
 <div id="chips" role="group" aria-label="点击任务栏图标试用"></div>
-<div class="start" aria-hidden="true"><svg><use href="#windows"/></svg><span>⌕　搜索</span></div>
-<div class="system" aria-hidden="true"><svg viewBox="0 0 70 22"><path d="m1 12 5-5 5 5m10-4q8-7 16 0m-13 3q5-4 10 0m-7 3q2-2 4 0M29 17h.1M47 6h17v10H47zM67 10v2"/><path fill="currentColor" d="M50 9h10v4H50z"/></svg><time>14:32</time></div>
+<div class="start" aria-hidden="true"><svg><use href="#windows"/></svg></div>
+</div>
+</div>
 </div>
 </section>
-<section class="wrap section" id="support"><div><h2>接入常用的 AI</h2><p>选择平台，查看登录或授权方法。<br>能查到哪些额度，取决于客户端版本和套餐。</p></div>
+<dialog id="film" aria-label="Qrow 产品短片">
+<button id="close-film" aria-label="关闭短片"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg></button>
+<video controls playsinline preload="none" aria-label="在 Windows 任务栏查看 AI 额度和重置时间" data-src="media/qrow.mp4">浏览器不支持视频播放。</video>
+<p id="film-status" role="status" hidden></p>
+</dialog>
+<section class="wrap section" id="support"><div><h2>支持哪些 AI？</h2><p>点击平台图标，查看接入方式。<br>可用额度因客户端版本和套餐而异。</p></div>
 <div class="list">
-<article><h3>通过官方客户端查询</h3><div class="logos" data-logos="0,1,2,4"></div><p>Claude 仅显示官方客户端实际返回的额度窗口。</p></article>
+<article><h3>登录官方客户端</h3><div class="logos" data-logos="0,1,2,4"></div><p>Claude 仅显示官方客户端实际返回的额度窗口。</p></article>
 <article><h3>在本机授权</h3><div class="logos" data-logos="3,6,7,8"></div><p>DeepSeek 按原币种显示余额。其余平台按订阅地区查询，部分付费套餐尚待实测。</p></article>
-<article><h3>通过 Grok CLI 查询</h3><div class="logos" data-logos="5"></div><p>Grok Build、Grok Bot 和 CLI 共用一个入口。</p></article>
+<article><h3>登录 Grok CLI</h3><div class="logos" data-logos="5"></div><p>Grok Build、Grok Bot 和 CLI 共用一个入口。</p></article>
 </div>
 <div id="guide" role="region" aria-labelledby="guideTitle" hidden>
 <div><strong id="guideTitle"></strong><button aria-label="关闭接入说明">×</button></div>
@@ -96,6 +101,6 @@
 <details id="verify" hidden><summary>核对 SHA-256</summary><code id="digest"></code><button id="copyHash" type="button">复制校验值</button><span role="status" id="copied"></span></details>
 </div></section>
 </main>
-<footer class="wrap"><a class="brand" href="#top"><img alt="" src="../src/assets/app.png">Qrow</a><a href="../src/assets/LICENSE-Lobe.txt">第三方图标许可</a><a href="#top">回到顶部 ↑</a></footer>
+<footer class="wrap"><a class="brand" href="#top" aria-label="Qrow 首页"><img alt="" src="../src/assets/app.png">Qrow</a><a href="../src/assets/LICENSE-Lobe.txt">第三方图标许可</a><a href="#top">回到顶部 ↑</a></footer>
 <script src="site.js"></script>
 </body></html>

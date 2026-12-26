@@ -128,12 +128,13 @@ card.addEventListener('pointermove',e=>{
  card.style.setProperty('--y',(e.clientY-rect.top)+'px')
 })
 document.addEventListener('click',event=>{
+ if(film.open||event.target.closest('#watch, #film'))return
  const pick=event.target.closest('[data-pick]')
  if(pick)show(+pick.dataset.pick===active?-1:+pick.dataset.pick)
  else if(active>=0&&!card.contains(event.target)&&!event.target.closest('#try')&&!event.composedPath().includes(card))show(-1)
 })
 document.addEventListener('keydown',e=>{
- if(e.key!=='Escape')return
+ if(e.key!=='Escape'||film.open)return
  if(anchor)closeGuide(true)
  else if(active>=0)show(-1)
 })
@@ -235,3 +236,33 @@ for(const event of ['pointerdown','focusin'])document.addEventListener(event,e=>
 })
 window.addEventListener('resize',()=>{if(anchor)closeGuide()})
 render()
+
+// The film is optional. Keep the desktop and its controls usable without downloading it.
+const film=el('film')
+const movie=film.querySelector('video')
+const notice=el('film-status')
+el('watch').onclick=()=>{
+ film.showModal()
+ notice.hidden=true
+ if(!movie.hasAttribute('src')||movie.error)movie.src=movie.dataset.src
+ if(movie.ended)movie.currentTime=0
+ movie.play().catch(error=>{
+  if(!film.open||error.name==='AbortError')return
+  notice.textContent=movie.error?'视频暂时无法播放。关闭后可直接试用页面上的面板。':'请使用播放器的播放按钮。'
+  notice.hidden=false
+ })
+}
+movie.addEventListener('playing',()=>{notice.hidden=true})
+movie.addEventListener('error',()=>{
+ if(!film.open)return
+ notice.textContent='视频加载失败。请关闭后重试，或直接试用页面上的面板。'
+ notice.hidden=false
+})
+el('close-film').onclick=()=>film.close()
+film.addEventListener('click',e=>{if(e.target===film)film.close()})
+film.addEventListener('close',()=>{
+ // A queued close event can arrive after the dialog was reopened.
+ if(film.open)return
+ movie.pause()
+ el('watch').focus({preventScroll:true})
+})
