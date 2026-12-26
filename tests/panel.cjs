@@ -75,6 +75,47 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.equal(await page.locator('html').getAttribute('lang'),'ja')
  await inject(payload)
  console.log('Language selection and narrow panels PASS')
+ // The card can be ready several frames before the individual button canvases.
+ // Measure real glass after drawing, including the settled state and both click targets.
+ let glassFrames=0
+ for(const width of [260,336,410])for(const dark of [false,true]){
+   await page.setViewportSize({width,height:540})
+   await inject({...payload,items:many,language:dark?'en':'zh-Hant',dark})
+   await click('settings');await click('all')
+   const toggle=el('visible:0')
+   await toggle.hover()
+   await page.waitForFunction(()=>[...document.querySelector('.device').querySelectorAll('button [data-glass-ready] canvas')]
+     .filter(c=>c.width>0&&c.height>0&&c.clientWidth>0&&c.clientHeight>0).length===2)
+   const stats=await page.evaluate(async()=>{
+     const rows=[...document.querySelectorAll('.device')]
+     const buttons=[...rows[0].querySelectorAll('button')]
+     const measured=[...rows,...document.querySelectorAll('.device button')]
+     const start=performance.now()
+     let frames=0,peak=0,misses=0,lit=false
+     do{
+       await new Promise(requestAnimationFrame)
+       for(const el of measured)peak=Math.max(peak,el.scrollWidth-el.clientWidth)
+       for(const button of buttons){
+         const b=button.getBoundingClientRect()
+         for(const x of [b.left+4,b.right-4]){
+           if(document.elementFromPoint(x,b.top+b.height/2)?.closest('button')!==button)misses++
+         }
+       }
+       const glass=buttons[1].querySelector('[data-glass-ready] canvas')
+       if(glass&&Number(getComputedStyle(glass.closest('.pressGlass')).opacity)>0)lit=true
+       frames++
+     }while(frames<12||performance.now()-start<750)
+     return {frames,peak,misses,lit}
+   })
+   assert.equal(stats.peak,0,`device overflow at ${width}px, dark=${dark}`)
+   assert.equal(stats.misses,0);assert.ok(stats.lit)
+   glassFrames+=stats.frames
+   await toggle.click();assert.equal(await toggle.getAttribute('aria-pressed'),'false')
+   await toggle.click();assert.equal(await toggle.getAttribute('aria-pressed'),'true')
+   await click('info:0');await click('back');await click('home')
+ }
+ await inject(payload)
+ console.log('Device glass, hit targets and visibility PASS:',glassFrames,'frames')
  await inject({...payload,items:items.map(q=>q.id===3?{...q,plan:'Free',account:'@s•••e',rows:[sample('chat','对话','每月',80)]}:q)});
  for(const width of [260,336,410]){
    await page.setViewportSize({width,height:540});await check();

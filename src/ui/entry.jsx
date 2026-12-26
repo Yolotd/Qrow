@@ -48,11 +48,14 @@ const modes=[{value:'left',label:'剩余'},{value:'used',label:'已用'}]
 const Logo=({id})=><img className={'logo '+([3,4,6].includes(id)?'mono':'')} src={logos[id]} alt=""/>
 const Mark=()=> <img className="appIcon" alt="" src={logos[11]}/>
 const buttonOptics={borderAlpha:.18,outlineAlpha:0,shadow:.08,light:.18,dispersion:0}
-function ButtonGlass(){
- return <span className="pressGlass" data-glass-host="" aria-hidden="true"><GlassLayer material="tinted" trigger="button" pull={false} optics={buttonOptics}/></span>
+function ButtonGlass({clip}){
+ const lens=<GlassLayer material="tinted" trigger="button" pull={false} optics={buttonOptics}/>
+ return <span className="pressGlass" data-glass-host={clip?undefined:''} aria-hidden="true">
+  {clip?<span data-glass-host="">{lens}</span>:lens}
+ </span>
 }
-function Action({children,className='',...props}){
- return <button className={'action '+className} {...props}>{!props.disabled&&<ButtonGlass/>}{children}</button>
+function Action({children,className='',clipGlass=false,...props}){
+ return <button className={'action '+className} {...props}>{!props.disabled&&<ButtonGlass clip={clipGlass}/>}{children}</button>
 }
 const Choices=({label,options,value,change,cl=''})=><GlassTabs aria-label={t(label)} size="sm" className={'controls '+cl} value={String(value)} onValueChange={v=>change(Number(v))} options={options.map((label,i)=>({value:String(i),label:t(label)}))}/>
 const Tool=({icon,name,act,cl='',action,...props})=><Action data-act={action} className={'tool '+cl} {...props} aria-label={t(name)} title={t(name)} onClick={act}><Icon n={icon}/></Action>
@@ -567,11 +570,11 @@ function App(){
     </section>}
     {page==='all'&&(items.length?<>
      {items.map(q=><div className="device" key={q.id}>
-      <Action data-act={'info:'+q.id} onClick={()=>{if(limited&&q.switchable)return toggle(q.id);setActive(q.id);go('info')}}><Logo id={q.id}/>
+      <Action clipGlass data-act={'info:'+q.id} onClick={()=>{if(limited&&q.switchable)return toggle(q.id);setActive(q.id);go('info')}}><Logo id={q.id}/>
        <span className="providerName"><b>{t(q.name)}</b><small>{deviceStatus(q)}</small></span>
        {limited&&q.switchable?<span className="tag">{t('切换')}</span>:!connected(q)&&<span className="tag">{t(regions[q.id]?q.plan?'查看账号':'连接':q.id===2&&q.authenticated?'查看账号':q.detected?'查看原因':'安装指引')}</span>}<Icon n="next"/>
       </Action>
-      {connected(q)&&(limited?<span className="tag">{t('展示中')}</span>:<Action className="visibility" data-act={'visible:'+q.id} aria-label={t('显示')+' '+t(q.name)} aria-pressed={!hidden.includes(q.id)} onClick={()=>toggle(q.id)}><Switch on={!hidden.includes(q.id)}/></Action>)}
+      {connected(q)&&(limited?<span className="tag">{t('展示中')}</span>:<Action clipGlass className="visibility" data-act={'visible:'+q.id} aria-label={t('显示')+' '+t(q.name)} aria-pressed={!hidden.includes(q.id)} onClick={()=>toggle(q.id)}><Switch on={!hidden.includes(q.id)}/></Action>)}
      </div>)}
     </>:empty)}
     {page==='info'&&p&&<>
