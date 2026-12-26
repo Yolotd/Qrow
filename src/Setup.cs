@@ -340,7 +340,7 @@ internal sealed class Setup:Form {
     }
     static Action PrepareMembership(string target,string store){
 #if QROW_OFFICIAL && !SETUP_UPDATE_TEST
-        if(store==LocalData.Folder&&LocalData.ReadRecord(store,"first-install")==""){
+        if(store==LocalData.Folder){
             bool legacy=Membership.Legacy(store,target);
             var machine=legacy?Membership.ReadMachine():"";
             return ()=>Membership.RecordInstall(store,legacy,machine,Readers.Now);

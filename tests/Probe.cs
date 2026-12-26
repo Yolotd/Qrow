@@ -139,7 +139,7 @@ class Probe {
         Check(!RefreshPolicy.Merge(Profile("isolated-B","known",85),expired).HasValue());
         previous.extraAccounts.Add(Profile("removed","removed",99));
         var paused=Profile("","root");paused.note=Readers.RateLimited;
-        await Readers.ReadProfiles(paused,new[]{"isolated-A"},q=>throw new Exception("Called a paused provider"));
+        await Readers.ReadProfiles(paused,new[]{"isolated-A"},q=>throw new Exception("Called a paused provider"),allowQuery:true);
         merged=RefreshPolicy.Merge(previous,paused);
         Check(merged.stale&&merged.Primary().left==85&&merged.extraAccounts.Count==1);
         var kept=merged.extraAccounts.Single();
@@ -152,7 +152,7 @@ class Probe {
             if(reads==1)q.rows.Add(new Bucket{left=24});
             else q.note=Readers.RateLimited;
             return Task.CompletedTask;
-        },frames.Add);
+        },frames.Add,allowQuery:true);
         Check(reads==2&&frames.Count==2&&frames[0].pending&&!frames[0].extraAccounts[0].HasValue());
         Check(frames[1].extraAccounts[0].Primary().left==24&&frames[1].extraAccounts[1].pending);
         Check(RefreshPolicy.Merge(previous,frames[1]).extraAccounts[2].Primary().left==61);
@@ -458,7 +458,7 @@ class Probe {
                         }));
                     }
                     return Task.FromResult(response);
-                });
+                },multi:true);
                 provider.updatedAt=failed?200:100;
                 return provider;
             }
@@ -630,7 +630,15 @@ class Probe {
     }
     static void BackgroundQueryCheck(int id,bool isolated){
         var command=Self("--test-reader");
+        command.RedirectStandardError=true;
+        command.StandardErrorEncoding=Encoding.UTF8;
+        command.StandardOutputEncoding=Encoding.UTF8;
+        command.EnvironmentVariables["QROW_TEST_READER"]="隔离";
+        command.WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory;
         using(var reader=QuotaProcess.Start(command,id)){
+            // The child attempts its own launch before the first stdin handshake.
+            var ready=reader.StandardError.ReadLineAsync();
+            Check(ready.Wait(10000)&&ready.Result=="隔离");
             reader.StandardInput.WriteLine("usage");
             reader.StandardInput.Close();
             Check(reader.WaitForExit(10000)&&reader.ExitCode==0);
@@ -641,14 +649,18 @@ class Probe {
         Console.OutputEncoding=Encoding.UTF8;
         if(args.SequenceEqual(new[]{"--test-plugin"})){Console.WriteLine("plugin");return;}
         if(args.SequenceEqual(new[]{"--test-reader"})){
-            Check(Console.ReadLine()=="usage");
+            string childResult;
             try{
                 using(var plugin=Process.Start(Self("--test-plugin"))){
                     Check(plugin.WaitForExit(4000));
                     Check(plugin.StandardOutput.ReadToEnd().Trim()=="plugin");
-                    Console.WriteLine("quota and plugin");
+                    childResult="quota and plugin";
                 }
-            }catch(System.ComponentModel.Win32Exception){Console.WriteLine("quota only");}
+            }catch(System.ComponentModel.Win32Exception){childResult="quota only";}
+            Check(Environment.CurrentDirectory.TrimEnd('\\')==AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'));
+            Console.Error.WriteLine(Environment.GetEnvironmentVariable("QROW_TEST_READER"));
+            Check(Console.ReadLine()=="usage");
+            Console.WriteLine(childResult);
             return;
         }
         if(args.Contains("--grok")){
@@ -685,6 +697,14 @@ class Probe {
                 " accountPresent="+(ag.accountKey!="")+" tierPresent="+(ag.plan!="")+" "+ag.note);
             if(!ag.HasValue())Environment.ExitCode=3;
             return;
+        }
+        if(args.SequenceEqual(new[]{"--test-blocked-reader"})){
+            System.Threading.Thread.Sleep(15000);return;
+        }
+        using(var blocked=QuotaProcess.Start(Self("--test-blocked-reader"),0)){
+            Check(!blocked.WaitForExit(50));
+            blocked.Kill();
+            Check(blocked.WaitForExit(4000)&&blocked.HasExited&&blocked.ExitCode!=0);
         }
         BackgroundQueryCheck(3,false);
         foreach(var id in new[]{0,1,6})BackgroundQueryCheck(id,true);

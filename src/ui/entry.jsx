@@ -169,7 +169,7 @@ function OtherAccounts({p}){
 }
 function Profiles({p,used,now,busy}){
  const [removing,confirm]=useState(null)
- const list=accounts(p)
+ const list=[...accounts(p),...(p.removalEntries||[]).map(entry=>({entry,removable:true,rows:[],note:'已暂停查询'}))]
  const choose=entry=>send('display:'+p.id+':'+entry)
  return <>
   {p.pinned&&<div className="line"><small>{t(p.unavailable?'固定账号不可用':'首页和任务栏')}</small><Action data-act="follow" onClick={()=>choose('auto')}>{t('跟随当前')}</Action></div>}
@@ -178,7 +178,7 @@ function Profiles({p,used,now,busy}){
    const r=primary(a),left=r&&amount(r,used,now)
    const quota=r?t(r.period)+' '+t(used?'已用':'剩余')+' '+(left==null?'—':percent(left)+'%'):a.credits?a.credits+' '+t('积分'):a.balances?.map(money).join(' / ')
    const plan=a.id===2&&a.note==='未订阅'?'':a.plan
-   if(!a.account&&!plan&&!quota&&!a.removable&&list.length===1)return null
+   if(!a.account&&!plan&&!quota&&!a.removable&&(list.length===1||p.removalEntries?.length))return null
    return <section className="profile" key={a.entry||i}>
     <div className="profileName"><b>{t(a.account||(list.length>1?'账号 '+(i+1):a.via))}</b>
      {active&&!p.unavailable&&connected(a)&&<small className="displaying"><Icon n="check"/>{t(p.pinned&&!p.unavailable?'已固定':'展示中')}</small>}</div>
@@ -188,7 +188,7 @@ function Profiles({p,used,now,busy}){
      <Action data-act="cancelDetach" onClick={()=>confirm(null)}>{t('取消')}</Action>
      <Action disabled={busy} data-act="confirmDetach" onClick={()=>{confirm(null);send('detach:'+p.id+':'+a.entry)}}>{t('确认移除')}</Action>
     </div>:<div className="profileTools">
-     {a.selectable&&list.filter(connected).length>1&&!(active&&p.pinned&&!p.unavailable)&&<Action data-act={'display:'+i} onClick={()=>choose(a.entry)}>{t('固定展示')}</Action>}
+     {!p.removalEntries&&a.selectable&&list.filter(connected).length>1&&!(active&&p.pinned&&!p.unavailable)&&<Action data-act={'display:'+i} onClick={()=>choose(a.entry)}>{t('固定展示')}</Action>}
      {a.removable&&<Action disabled={busy} data-act={'remove:'+i} onClick={()=>confirm(a.entry)}>{t('移除')}</Action>}
     </div>}
    </section>
@@ -395,11 +395,11 @@ function App(){
  }
  const requiresLogin=q=>grokLogin(q)||q.independent||q.id===0
  function add(q){
+  if(!requiresLogin(q)&&!regions[q.id])return send('guide:'+q.id)
   if(limited)return join()
   if(waiting&&requiresLogin(q))return
   if(requiresLogin(q)){setActive(q.id);go('confirmLogin')}
-  else if(regions[q.id])send('authorize:'+q.id)
-  else send('guide:'+q.id)
+  else send('authorize:'+q.id)
  }
  const turn=id=>{setActive(id);go('detail')}
  const waitingForGoogle=!busy&&items.some(q=>q.id===1&&q.pending)&&!hidden.includes(1)
@@ -561,7 +561,7 @@ function App(){
      <div className="line">
       {update.downloading?<Action disabled={update.message==='正在安装'} data-act="cancelUpdate" onClick={()=>send('cancelUpdate')}>{t('取消下载')}</Action>:<>
        {update.required?<Action data-act="quit" onClick={()=>send('quit')}>{t('退出程序')}</Action>:<Action data-act="dismissUpdate" onClick={back}>{t('取消')}</Action>}
-       {update.tag&&<Action className="accent" disabled={update.checking} data-act="installUpdate" onClick={()=>send('installUpdate:'+update.tag)}>{t('确认更新')}</Action>}
+       {update.tag&&<Action className="accent" disabled={update.checking} data-act="installUpdate" onClick={()=>send('installUpdate:'+update.tag)}>{t(update.manual?'手动下载 ↗':'确认更新')}</Action>}
       </>}
      </div>
     </section>}

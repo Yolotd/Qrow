@@ -615,7 +615,8 @@ internal sealed partial class Popup:Form {
         items[index]=reset?new Provider(id,old.name,old.via,true,"正在读取…",old.action){pending=true}:old.PendingCopy();
         Sync();LayoutStrip();
         try{
-            var updated=await Task.Run(()=>Readers.SingleAccountSource(id));
+            bool multi=Multi;
+            var updated=await Task.Run(()=>Readers.SingleAccountSource(id,multi));
             if(closing)return;
             items[index]=reset?updated:RefreshPolicy.Merge(old,updated);
             missing.Remove(id);
@@ -629,14 +630,14 @@ internal sealed partial class Popup:Form {
         }
     }
     async void AccountAction(string message){
-        if(Host.Check||!Visible||authorizing||RequiredUpdate||(!Multi&&message.StartsWith("display:",StringComparison.Ordinal)))return;
+        if(Host.Check||!Visible||authorizing||RequiredUpdate)return;
         var parts=message.Split(':');
         if(parts.Length!=3||!int.TryParse(parts[1],out var id))return;
         var root=items.FirstOrDefault(p=>p.id==id);
         if(root==null||!root.independent&&id<7)return;
         try{
             if(parts[0]=="display"){
-                if(!choices.Select(root,parts[2]))throw new InvalidOperationException();
+                if(!choices.Select(root,parts[2],Multi))throw new InvalidOperationException();
                 Sync();LayoutStrip();
             }else{
                 var target=root.Accounts().FirstOrDefault(p=>p.entry==parts[2]);
@@ -805,7 +806,8 @@ internal sealed partial class Popup:Form {
                 }
                 Sync();LayoutStrip();
             });
-            var result=await Task.Run(()=>Readers.Collect(progress,googleFlight));
+            bool multi=Multi;
+            var result=await Task.Run(()=>Readers.Collect(progress,googleFlight,multi));
             if(closing||round!=generation)return;
             foreach(var p in previous){
                 if(p.HasValue())missing.Add(p.id);

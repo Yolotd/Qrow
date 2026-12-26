@@ -90,15 +90,15 @@ internal static partial class Readers {
         using(var hmac=new System.Security.Cryptography.HMACSHA256(identitySecret))
             return Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(route.Variable+"\n"+key)));
     }
-    static Task QueryDeepSeek(Provider p)=>QueryAccounts(p,LocalData.Folder,QueryRegion);
-    static async Task QueryPlan(Provider p,Detection d){
-        bool hasAuthorization=await QueryAccounts(p,LocalData.Folder,QueryRegion);
+    static Task QueryDeepSeek(Provider p,bool multi)=>QueryAccounts(p,LocalData.Folder,QueryRegion,multi);
+    static async Task QueryPlan(Provider p,Detection d,bool multi){
+        bool hasAuthorization=await QueryAccounts(p,LocalData.Folder,QueryRegion,multi);
         if(!hasAuthorization&&p.id==10&&d.Mmx!=null){
             p.via="MiniMax";p.note="";
             await Task.Run(()=>Read(p,d.Mmx,d.MmxArgs,MiniMax));
         }
     }
-    internal static async Task<bool> QueryAccounts(Provider p,string folder,Func<PlanRoute,string,Task<Provider>> request){
+    internal static async Task<bool> QueryAccounts(Provider p,string folder,Func<PlanRoute,string,Task<Provider>> request,bool multi){
         var accounts=new System.Collections.Generic.List<PlanAccount>();
         foreach(var route in Routes.Where(r=>r.Id==p.id)){
             for(int slot=0;slot<LocalData.PlanSlots;slot++){
@@ -118,6 +118,13 @@ internal static partial class Readers {
         // Validate all slots before starting any request, including legacy stores.
         foreach(var a in accounts)
             if(accounts.Any(b=>b!=a&&RegionConflict(a.key,b.key)))a.problem="重复授权，已暂停查询";
+        // Check duplicates across regions first. Limited mode sends only the primary request.
+        // Other saved authorizations remain removable through PlanDialog.
+        var primary=accounts.FirstOrDefault(a=>a.slot==0);
+        if(!multi){
+            primary=primary??accounts[0];
+            accounts.RemoveAll(a=>a!=primary);
+        }
         var results=await Task.WhenAll(accounts.Select(async a=>{
             if(a.problem!="")return new Provider(p.id,p.name,a.route.Label,true,a.problem);
             try{return await request(a.route,a.key);}
@@ -125,7 +132,6 @@ internal static partial class Readers {
         }));
         // Slot zero belongs to its own region. A second region's primary is
         // a separate account, never another window of the first subscription.
-        var primary=accounts.FirstOrDefault(a=>a.slot==0);
         for(int i=0;i<accounts.Count;i++){
             var a=accounts[i];var result=results[i];
             var dest=a==primary?p:new Provider(p.id,p.name,a.route.Label,true);

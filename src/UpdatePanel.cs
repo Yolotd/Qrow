@@ -14,11 +14,11 @@ internal sealed partial class Popup {
     long updateDue,manualDue,cleanupDue=Readers.Now+25;
     string lastNotice="",updateMessage="";
     ReleaseInfo available;
-    bool RequiredUpdate=>membership.Official&&available!=null;
+    bool RequiredUpdate=>membership.InPlace&&available!=null;
     CancellationTokenSource download;
     object UpdateState()=>new{
         version=Updates.Display,tag=available?.Tag??"",notes=available?.Notes??"",
-        required=RequiredUpdate,checking=checkingUpdate,downloading=download!=null,message=updateMessage
+        required=RequiredUpdate,manual=membership.Official&&!membership.InPlace,checking=checkingUpdate,downloading=download!=null,message=updateMessage
     };
     void SendUpdate(){if(!closing)Send(new{kind="update",update=UpdateState()});}
     void CheckAutomaticUpdate(){
@@ -38,12 +38,14 @@ internal sealed partial class Popup {
         try{
             var result=await Task.Run(()=>Updates.Check());
             if(closing||(!automaticUpdates&&!manual))return;
-            if(result==null){if(!RequiredUpdate)updateMessage="已是最新版本";return;}
-            if(RequiredUpdate&&Updates.ParseTag(result.Tag)<Updates.ParseTag(available.Tag))return;
+            if(result==null){if(available==null)updateMessage="已是最新版本";return;}
+            if(available!=null&&Updates.ParseTag(result.Tag)<Updates.ParseTag(available.Tag))return;
             available=result;
             try{LocalData.Write(LocalData.Folder,"required-update",result.Record);}catch{updateMessage="本次偏好未保存";}
-            activeLogin?.Cancel();
-            stripForm.Hide();stripReady=false;
+            if(RequiredUpdate){
+                activeLogin?.Cancel();
+                stripForm.Hide();stripReady=false;
+            }
             Sync();
             if(!manual&&lastNotice!=result.Tag){
                 lastNotice=result.Tag;
@@ -66,7 +68,13 @@ internal sealed partial class Popup {
     }
     async void InstallUpdate(string tag){
         var info=available;
-        if(Host.Check||closing||authorizing||!RequiredUpdate||info.Tag!=tag||checkingUpdate||download!=null||Updates.Restore(info.Record)==null)return;
+        if(Host.Check||closing||authorizing||!membership.Official||info==null||info.Tag!=tag||checkingUpdate||download!=null||Updates.Restore(info.Record)==null)return;
+        if(!membership.InPlace){
+            // Use the verified tag. A portable copy must never update a different installation.
+            try{Process.Start("https://github.com/Yolotd/Qrow/releases/tag/"+info.Tag);}
+            catch{updateMessage="更新失败，请重试";SendUpdate();}
+            return;
+        }
         string file=null;
         bool accepted=false;
         download=new CancellationTokenSource();

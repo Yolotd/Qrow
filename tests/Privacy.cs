@@ -48,10 +48,10 @@ class PrivacyTests {
             }
             return Task.FromResult(result);
         }
-        Provider Query(int id){
+        Provider Query(int id,bool multi=true){
             calls=0;
             var p=new Provider(id,"fixture","",false);
-            Readers.QueryAccounts(p,folder,Simulate).GetAwaiter().GetResult();
+            Readers.QueryAccounts(p,folder,Simulate,multi).GetAwaiter().GetResult();
             Assert(!Readers.Json(p).Contains(marker)&&!Readers.Json(p).Contains("accountKey")&&!Readers.Json(p).Contains("displayKey"),"serialized secret");
             return p;
         }
@@ -70,6 +70,10 @@ class PrivacyTests {
             try{LocalData.SetPlanKey(folder,Name(1,4),Value(0,3));throw new Exception("cross-region duplicate");}catch(InvalidOperationException){}
             var cipher=File.ReadAllBytes(Path.Combine(folder,Name(0,1)+".dat"));
             try{LocalData.Decode(Name(0,2),cipher);throw new Exception("cross-account swap");}catch(CryptographicException){}
+            foreach(int id in new[]{7,8,9,10}){
+                var limited=Query(id,false);
+                Assert(calls==1&&limited.HasValue()&&!limited.extraAccounts.Any(),"limited primary only");
+            }
             foreach(int id in new[]{8,9,10}){
                 var p=Query(id);
                 var accounts=new[]{p}.Concat(p.extraAccounts).ToArray();
@@ -99,9 +103,11 @@ class PrivacyTests {
             deep=Query(7);
             Assert(calls==4&&!deep.HasValue()&&deep.extraAccounts[0].balances.Single().amount=="2.1234","disconnect isolation");
             for(int i=4;i<6;i++)for(int j=0;j<5;j++)if(i!=5||j!=1)LocalData.SetPlanKey(folder,Name(i,j),null);
+            var solo=Query(10,false);
+            Assert(calls==1&&solo.HasValue()&&solo.via==routes[5].Label&&solo.account.Contains(LocalData.PlanLabel(1)),"remaining slot");
             var mm=new Provider(10,"MiniMax","",false);
             calls=0;
-            Assert(Readers.QueryAccounts(mm,folder,Simulate).GetAwaiter().GetResult()&&calls==1&&
+            Assert(Readers.QueryAccounts(mm,folder,Simulate,true).GetAwaiter().GetResult()&&calls==1&&
                 !mm.HasValue()&&mm.extraAccounts.Single().HasValue(),"extra-only MiniMax must block CLI fallback");
             var badSlot=Name(1,2);
             string badFile=Path.Combine(folder,badSlot+".dat");
@@ -126,11 +132,14 @@ class PrivacyTests {
             }
             LocalData.SetPlanKey(folder,Name(4,0),null);
             LocalData.SetPlanKey(folder,Name(5,1),null);
-            Assert(!Readers.QueryAccounts(new Provider(10,"MiniMax","",false),folder,Simulate).GetAwaiter().GetResult(),"no authorization fallback");
+            Assert(!Readers.QueryAccounts(new Provider(10,"MiniMax","",false),folder,Simulate,true).GetAwaiter().GetResult(),"no authorization fallback");
             string duplicate=Name(1,4);
             File.WriteAllBytes(Path.Combine(folder,duplicate+".dat"),LocalData.Protect(duplicate,Value(0,3)));
             var blocked=Query(8);
             Assert(calls==8&&blocked.extraAccounts.Count(a=>a.note.Contains("重复授权")&&!a.HasValue())==2,"legacy duplication must not send");
+            File.WriteAllBytes(Path.Combine(folder,duplicate+".dat"),LocalData.Protect(duplicate,Value(0,0)));
+            var limitedDuplicate=Query(8,false);
+            Assert(calls==0&&!limitedDuplicate.HasValue()&&limitedDuplicate.note.Contains("重复授权"),"limited duplicate guard");
         }finally{
             for(int i=0;i<routes.Length;i++)for(int j=0;j<5;j++)LocalData.SetPlanKey(folder,Name(i,j),null);
         }

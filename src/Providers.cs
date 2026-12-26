@@ -11,53 +11,8 @@ using System.Text.RegularExpressions;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 
 namespace Quota {
-// Read-only agy, Codex and Grok calls may bootstrap MCP tools, Git or cmd.
-// Never apply this to interactive CLI sessions, sign-in or other providers.
-internal static class QuotaProcess {
-    internal static bool Isolated(int id)=>id==0||id==1||id==6;
-    [StructLayout(LayoutKind.Sequential)]
-    struct BasicLimits {
-        public long processTime,jobTime;
-        public uint flags;
-        public UIntPtr minWorkingSet,maxWorkingSet;
-        public uint activeProcesses;
-        public UIntPtr affinity;
-        public uint priority,scheduling;
-    }
-    [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)]
-    static extern SafeFileHandle CreateJobObject(IntPtr attributes,string name);
-    [DllImport("kernel32.dll",SetLastError=true)]
-    static extern bool SetInformationJobObject(SafeFileHandle job,int kind,ref BasicLimits limits,int size);
-    [DllImport("kernel32.dll",SetLastError=true)]
-    static extern bool AssignProcessToJobObject(SafeFileHandle job,SafeProcessHandle process);
-
-    internal static Process Start(ProcessStartInfo command,int id){
-        if(!Isolated(id))return Process.Start(command);
-        const uint activeProcessLimit=0x8;
-        const int basicLimitInformation=2;
-        command.UseShellExecute=false;
-        command.CreateNoWindow=true;
-        command.WindowStyle=ProcessWindowStyle.Hidden;
-        using(var job=CreateJobObject(IntPtr.Zero,null)){
-            var limits=new BasicLimits{flags=activeProcessLimit,activeProcesses=1};
-            if(job.IsInvalid||!SetInformationJobObject(job,basicLimitInformation,ref limits,Marshal.SizeOf(typeof(BasicLimits))))
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-            var child=Process.Start(command);
-            // Windows keeps the unnamed job alive until the last process exits.
-            try{
-                if(AssignProcessToJobObject(job,child.SafeHandle)||child.HasExited)return child;
-                throw new IOException("Cannot isolate quota reader");
-            }catch{
-                using(child)try{child.Kill();}catch{}
-                throw;
-            }
-        }
-    }
-}
 internal sealed class Bucket {
     public string key, group, period;
     public double left;
@@ -97,6 +52,7 @@ internal sealed class Provider {
     internal bool skipped,partial,fromAlternate,profilesListed;
     public string entry=Guid.NewGuid().ToString("N");
     public string displayEntry="";
+    public string[] removalEntries;
     public bool pinned,unavailable,switchable,hasLocal;
     public bool authenticated=>signedIn==true;
     public bool removable=>profileHome!="";
@@ -204,9 +160,10 @@ internal sealed class AccountChoices {
             }catch(Exception){failed.Add(id);}
         }
     }
-    internal bool Select(Provider root,string entry){
+    internal bool Select(Provider root,string entry,bool allowPin=true){
         string key="";
         if(entry!="auto"){
+            if(!allowPin)return false;
             var target=root.Accounts().FirstOrDefault(a=>a.entry==entry);
             if(target==null||!target.selectable||root.Accounts().Count(a=>a.HasValue()&&a.ChoiceKey==target.ChoiceKey)!=1)return false;
             key=target.ChoiceKey;
@@ -731,7 +688,7 @@ internal static partial class Readers {
         }
         return null;
     }
-    static async Task<string> ClaudeControl(Process child,Provider p){
+    static async Task<string> ClaudeControl(QuotaProcess child,Provider p){
         // Only the non-generating control channel. No user prompt or conversation is sent.
         await child.StandardInput.WriteLineAsync("{\"type\":\"control_request\",\"request_id\":\"quota-only\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}");
         await child.StandardInput.FlushAsync();
@@ -760,7 +717,7 @@ internal static partial class Readers {
         }
         p.note="未提供额度";return null;
     }
-    static async Task<string> Rpc(Process child){
+    static async Task<string> Rpc(QuotaProcess child){
         var w=child.StandardInput;
         object identity=null,sessions=null,limits=null;
         bool accountDone=false,listDone=false;
@@ -852,7 +809,7 @@ internal static partial class Readers {
         }
         return null;
     }
-    static async Task<string> Run(Process child,bool codex,Provider p,bool grokAgent=false){
+    static async Task<string> Run(QuotaProcess child,bool codex,Provider p,bool grokAgent=false){
         var errors=child.StandardError.ReadToEndAsync();
         if(grokAgent)return await GrokBilling(child.StandardOutput,child.StandardInput,p);
         if(codex)return await Rpc(child);
@@ -954,7 +911,7 @@ internal static partial class Readers {
             psi.EnvironmentVariables.Clear();
             foreach(string key in usage.EnvironmentVariables.Keys)psi.EnvironmentVariables[key]=usage.EnvironmentVariables[key];
             using(var child=QuotaProcess.Start(psi,1)){
-                child.BeginErrorReadLine();
+                _=child.StandardError.BaseStream.CopyToAsync(Stream.Null);
                 var task=TierExchange(child.StandardOutput,child.StandardInput,dir);
                 try{
                     if(await Task.WhenAny(task,Task.Delay(12000))==task)return await task;
@@ -1090,7 +1047,7 @@ internal static partial class Readers {
             return true;
         }catch{return false;}
     }
-    static void Finish(Process child,int graceMs){
+    static void Finish(QuotaProcess child,int graceMs){
         using(child){
             try{child.StandardInput.Close();}catch{}
             try{if(!child.WaitForExit(graceMs)){child.Kill();child.WaitForExit(500);}}catch{}
@@ -1208,19 +1165,24 @@ internal static partial class Readers {
         catch(Exception){p.note="读取失败，请检查客户端版本及登录状态";}
         finally{if(p.note==RateLimited)Pause(source);}
     }
-    internal static async Task ReadAllCodex(Provider p,Detection d,Action<Provider> progress=null){
-        await ReadCodex(p,d);
-        await ReadExtras(p,d.Codex,"app-server --listen stdio://",OpenAI,progress);
+    internal static async Task ReadAllCodex(Provider p,Detection d,Action<Provider> progress,bool multi){
+        await ReadCodex(p,d,multi);
+        await ReadExtras(p,d.Codex,"app-server --listen stdio://",OpenAI,progress,multi);
     }
-    static Task ReadExtras(Provider p,string tool,string args,Action<Provider,string> parse,Action<Provider> progress){
-        if(tool==null||!p.independent)return Task.CompletedTask;
-        return ReadProfiles(p,SignIn.ExtraHomes(p.id),extra=>Read(extra,tool,args,parse,ConfigFolder(extra.profileHome)),progress);
+    static Task ReadExtras(Provider p,string tool,string args,Action<Provider,string> parse,Action<Provider> progress,bool multi){
+        if(!p.independent)return Task.CompletedTask;
+        return ReadProfiles(p,SignIn.ExtraHomes(p.id),extra=>Read(extra,tool,args,parse,ConfigFolder(extra.profileHome)),progress,multi&&tool!=null);
     }
     // Enumerate the current set, including during cooldown. Never resurrect
     // detached profiles from the previous round or query one just to label it.
-    internal static async Task ReadProfiles(Provider p,string[] homes,Func<Provider,Task> read,Action<Provider> progress=null){
+    internal static async Task ReadProfiles(Provider p,string[] homes,Func<Provider,Task> read,Action<Provider> progress=null,bool allowQuery=false){
         p.profilesListed=true;
         if(homes.Length==0)return;
+        if(!allowQuery){
+            // Keep only the local handles needed for removal. No CLI, identity or retained quota.
+            foreach(var home in homes)p.extraAccounts.Add(new Provider(p.id,p.name,p.via,false){profileHome=home});
+            return;
+        }
         bool limited=p.note==RateLimited||p.alternate?.note==RateLimited;
         p.OrderWindows();p.updatedAt=Now;
         foreach(var home in homes)p.extraAccounts.Add(new Provider(p.id,p.name,p.name,true,"正在查询…"){
@@ -1250,7 +1212,7 @@ internal static partial class Readers {
             p.extraAccounts[i]=extra;
         }
     }
-    internal static async Task ReadCodex(Provider p,Detection d){
+    internal static async Task ReadCodex(Provider p,Detection d,bool multi=true){
         if(d.Codex==null)return;
         const string args="app-server --listen stdio://";
         var home=Environment.GetEnvironmentVariable("CODEX_HOME");
@@ -1263,7 +1225,7 @@ internal static partial class Readers {
             home=ConfigFolder(Environment.ExpandEnvironmentVariables(home.Trim()));
         }catch{p.note="无法确认 CODEX_HOME 目录";return;}
         var current=Read(p,d.Codex,args,OpenAI,home);
-        if(!String.Equals(home,standard,StringComparison.OrdinalIgnoreCase)&&Directory.Exists(standard)){
+        if(multi&&!String.Equals(home,standard,StringComparison.OrdinalIgnoreCase)&&Directory.Exists(standard)){
             var other=new Provider(0,"Codex","默认目录",true);
             await Task.WhenAll(current,Read(other,d.Codex,args,OpenAI));
             other.OrderWindows();
@@ -1301,10 +1263,10 @@ internal static partial class Readers {
         p.updatedAt=Now;
         return p;
     }
-    internal static async Task ReadClaude(Provider p,Detection d,Action<Provider> progress=null){
+    internal static async Task ReadClaude(Provider p,Detection d,Action<Provider> progress,bool multi){
         const string control="-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --tools \"\" --disable-slash-commands --setting-sources \"\"";
         await Read(p,d.ClaudeCli,control,ClaudeUsage);
-        await ReadExtras(p,d.ClaudeCli,control,ClaudeUsage,progress);
+        await ReadExtras(p,d.ClaudeCli,control,ClaudeUsage,progress,multi);
     }
     static Dictionary<int,Provider> Sources(Detection d){
         // IDs 4 (Cursor) and 5 (Gemini) are retired. IDs are stable across installs, never array positions.
@@ -1319,23 +1281,23 @@ internal static partial class Readers {
             Plan(9,"智谱 ZCode",d.ZCodeDesktop),
             Plan(10,"MiniMax Code",d.MiniDesktop,d.Mmx!=null)}.ToDictionary(p=>p.id);
     }
-    internal static async Task<Provider> SingleAccountSource(int id){
+    internal static async Task<Provider> SingleAccountSource(int id,bool multi=false){
         var d=new Detection();
-        return (await ReadSource(Sources(d)[id],d)).WithAvailableAccount();
+        return (await ReadSource(Sources(d)[id],d,null,multi)).WithAvailableAccount();
     }
-    static async Task<Provider> ReadSource(Provider p,Detection d,Action<Provider> progress=null){
+    static async Task<Provider> ReadSource(Provider p,Detection d,Action<Provider> progress,bool multi){
         switch(p.id){
-            case 0:await ReadAllCodex(p,d,progress);break;
-            case 2:await ReadClaude(p,d,progress);break;
+            case 0:await ReadAllCodex(p,d,progress,multi);break;
+            case 2:await ReadClaude(p,d,progress,multi);break;
             case 3:await Read(p,d.Gh,"api --hostname github.com /copilot_internal/user",Github);break;
             case 6:await Read(p,d.Grok,"usage --json",GrokUsage);break;
-            case 7:await QueryDeepSeek(p);break;
-            case 8:case 9:case 10:await QueryPlan(p,d);break;
+            case 7:await QueryDeepSeek(p,multi);break;
+            case 8:case 9:case 10:await QueryPlan(p,d,multi);break;
             default:throw new ArgumentOutOfRangeException();
         }
         p.OrderWindows();if(p.updatedAt==0)p.updatedAt=Now;return p;
     }
-    public static async Task<Provider[]> Collect(IProgress<Provider[]> progress=null,GoogleFlight flight=null) {
+    public static async Task<Provider[]> Collect(IProgress<Provider[]> progress=null,GoogleFlight flight=null,bool multi=false) {
         var d=new Detection();
         var google=(flight??new GoogleFlight()).Start(()=>GoogleQuota(d),Now);
         var all=Sources(d);
@@ -1353,7 +1315,7 @@ internal static partial class Readers {
         }
         Action<Provider> publish=progress==null?null:(Action<Provider>)Publish;
         var tasks=all.Values.ToDictionary(p=>p.id,
-            p=>p.id==1?google:Task.Run(()=>ReadSource(p,d,publish)));
+            p=>p.id==1?google:Task.Run(()=>ReadSource(p,d,publish,multi)));
         while(tasks.Count>0){
             await Task.WhenAny(tasks.Values);
             bool changed=false;

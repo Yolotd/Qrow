@@ -625,6 +625,26 @@ const many=items.map(p=>p.id===7||p.rows.length?p:{...p,rows:[sample('month',p.n
  assert.match(await el('membership').innerText(),/已激活.*永久会员/)
  await inject(stateOf({official:false,full:false}))
  assert.equal(await el('checkUpdate').count(),0)
+ for(const member of [free,{official:false,full:false},{official:true,full:true}]){
+   const guides=[1,3].map(id=>({...items[id],note:'未登录',rows:[]}))
+   await inject({...stateOf(member),items:[...guides,...[0,2].map(id=>({...items[id],independent:true,pinned:true,unavailable:true,rows:[],removalEntries:['saved'+id]}))]})
+   await inject({kind:'open'});await click('all')
+   for(const id of [1,3]){
+     await click('info:'+id);await page.evaluate(()=>messages.length=0)
+     await click('addHere');await sent('guide:'+id)
+     assert.equal(await page.locator('.membership').count(),0);await click('back')
+   }
+   if(!member.full)for(const id of [0,2]){
+     await click('info:'+id);await click('follow');await sent('display:'+id+':auto')
+     assert.equal(await page.locator('[data-act^="display:"]').count(),0)
+     await click('remove:1');await click('confirmDetach');await sent('detach:'+id+':saved'+id)
+     await click('addHere');await page.waitForSelector('.membership');await click('back');await click('back')
+   }
+ }
+ await inject({...stateOf(free),update:{version:'1.1',tag:'v1.3',manual:true,required:false}})
+ await inject({kind:'open'});await click('update');assert.match(await el('installUpdate').innerText(),/手动下载/)
+ await click('installUpdate');await sent('installUpdate:v1.3');await click('dismissUpdate')
+ assert.equal(await page.locator('.summary').count(),1)
  await inject({...stateOf(free),update:{version:'1.1',required:true,tag:'v1.2'}})
  assert.equal(await el('dismissUpdate').count(),0)
  await page.keyboard.press('Escape');await inject({kind:'open',id:0})

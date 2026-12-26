@@ -92,24 +92,45 @@ internal sealed class Membership {
                 AssemblyName.GetAssemblyName(exe).Name=="Qrow";
         }catch{return false;}
     }
+    internal static bool InstalledAt(string store,string exe){
+        try{
+            string target=LocalData.LoadInstallDir(store);
+            return target!=null&&String.Equals(Path.Combine(target,"Qrow.exe"),Path.GetFullPath(exe),StringComparison.OrdinalIgnoreCase);
+        }catch{return false;}
+    }
+    internal readonly bool InPlace;
+    static long FirstRun(string store,long now){
+        var stamp=LocalData.ReadRecord(store,"portable-start");
+        return long.TryParse(stamp,NumberStyles.None,CultureInfo.InvariantCulture,out long start)&&start>0&&start<=now?start:now;
+    }
+    // Only Setup can establish legacy eligibility, before replacing the registered 1.0 executable.
     internal static void RecordInstall(string store,bool legacy,string machine,long now){
-        if(LocalData.ReadRecord(store,"first-install")!="")return;
+        var record=LocalData.ReadRecord(store,"first-install");
+        long start=FirstRun(store,now);
+        if(record!=""){
+            // Earlier portable builds wrote "<time>|". Never reassign a gift or a confirmed new install.
+            if(!legacy||!record.EndsWith("|",StringComparison.Ordinal)||
+               !long.TryParse(record.Substring(0,record.Length-1),NumberStyles.None,CultureInfo.InvariantCulture,out start)||
+               start<=0||start>now)return;
+        }
         if(legacy&&String.IsNullOrEmpty(machine))throw new InvalidDataException();
-        LocalData.Write(store,"first-install",now.ToString(CultureInfo.InvariantCulture)+"|"+(legacy?machine:""),true);
+        LocalData.Write(store,"first-install",start.ToString(CultureInfo.InvariantCulture)+"|"+(legacy?machine:"new"),record=="");
     }
     internal Membership(bool official,string path,string machine,byte[] publicKey=null){
         Official=official;folder=path;Machine=machine??"";key=publicKey;
         if(path==null)return;
+        InPlace=official&&InstalledAt(path,System.Windows.Forms.Application.ExecutablePath);
         try{
             string rec=LocalData.ReadRecord(path,"first-install");
             if(rec==""&&official){
-                RecordInstall(folder,false,"",Readers.Now);
-                rec=LocalData.ReadRecord(path,"first-install");
+                if(LocalData.ReadRecord(folder,"portable-start")=="")
+                    LocalData.Write(folder,"portable-start",Readers.Now.ToString(CultureInfo.InvariantCulture),true);
+                Installed=FirstRun(folder,Readers.Now);
             }
             var fields=rec.Split('|');
             if(fields.Length==2&&long.TryParse(fields[0],out var installed)&&installed>0){
                 Installed=installed;
-                Gift=official&&Machine!=""&&fields[1]==Machine;
+                Gift=official&&Machine!=""&&fields[1]!="new"&&fields[1]==Machine;
             }
         }catch{Message="无法读取安装记录";}
         if(official){
@@ -148,9 +169,10 @@ internal sealed class Membership {
     internal Provider[] ForPanel(Provider[] all,int single){
         if(Full)return all;
         return all.Select(p=>{
-            if(p.id!=single&&p.HasValue())return new Provider(p.id,p.name,p.via,p.detected){switchable=true};
             var copy=p.Display().Snapshot();
-            if(p.unavailable)copy=new Provider(p.id,p.name,p.via,p.detected){unavailable=true,pinned=true};
+            if(p.id!=single&&p.HasValue())copy=new Provider(p.id,p.name,p.via,p.detected){switchable=true};
+            else if(p.unavailable)copy=new Provider(p.id,p.name,p.via,p.detected){unavailable=true,pinned=true};
+            if(p.independent)copy.removalEntries=p.Accounts().Where(a=>a.removable).Select(a=>a.entry).ToArray();
             copy.extraAccounts=new List<Provider>();copy.alternate=null;
             copy.otherAccounts=new List<string>();copy.displayEntry="";
             copy.regions=new List<RegionStatus>();
