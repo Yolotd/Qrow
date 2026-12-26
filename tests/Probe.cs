@@ -629,7 +629,7 @@ class Probe {
         };
     }
     static void BackgroundQueryCheck(int id,bool isolated){
-        var command=Self("--test-reader");
+        var command=Self(isolated?"--test-reader-isolated":"--test-reader");
         command.RedirectStandardError=true;
         command.StandardErrorEncoding=Encoding.UTF8;
         command.StandardOutputEncoding=Encoding.UTF8;
@@ -639,16 +639,23 @@ class Probe {
             // The child attempts its own launch before the first stdin handshake.
             var ready=reader.StandardError.ReadLineAsync();
             Check(ready.Wait(10000)&&ready.Result=="隔离");
+            var encoding=reader.StandardInput.Encoding;
+            var context=$"Reader id={id} isolated={isolated} stdinCP={encoding.CodePage} preambleBytes={encoding.GetPreamble().Length}";
             reader.StandardInput.WriteLine("usage");
             reader.StandardInput.Close();
-            Check(reader.WaitForExit(10000)&&reader.ExitCode==0);
+            if(!reader.WaitForExit(10000)){
+                if(!reader.HasExited)reader.Kill();
+                throw new TimeoutException(context+" timed out after 10000ms");
+            }
+            if(reader.ExitCode!=0)
+                throw new Exception(context+$" exit={reader.ExitCode}"+(reader.ExitCode==64?" (stdin mismatch)":""));
             Check(reader.StandardOutput.ReadToEnd().Trim()==(isolated?"quota only":"quota and plugin"));
         }
     }
     static void Main(string[] args){
         Console.OutputEncoding=Encoding.UTF8;
         if(args.SequenceEqual(new[]{"--test-plugin"})){Console.WriteLine("plugin");return;}
-        if(args.SequenceEqual(new[]{"--test-reader"})){
+        if(args.SequenceEqual(new[]{"--test-reader"})||args.SequenceEqual(new[]{"--test-reader-isolated"})){
             string childResult;
             try{
                 using(var plugin=Process.Start(Self("--test-plugin"))){
@@ -659,7 +666,12 @@ class Probe {
             }catch(System.ComponentModel.Win32Exception){childResult="quota only";}
             Check(Environment.CurrentDirectory.TrimEnd('\\')==AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'));
             Console.Error.WriteLine(Environment.GetEnvironmentVariable("QROW_TEST_READER"));
-            Check(Console.ReadLine()=="usage");
+            // Framework Process.Start can prefix UTF-8 stdin with a BOM. A no-window
+            // child can have a different console code page. Keep isolated stdin BOM-free.
+            var utf8=new UTF8Encoding(args[0]=="--test-reader",true);
+            using(var input=new StreamReader(Console.OpenStandardInput(),utf8,detectEncodingFromByteOrderMarks:false)){
+                if(input.ReadLine()!="usage"){Environment.ExitCode=64;return;}
+            }
             Console.WriteLine(childResult);
             return;
         }
